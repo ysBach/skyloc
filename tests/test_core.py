@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 import kete
 import skyloc.core as core_mod
-from skyloc.core import SSOLocator, SpiceLocator, StarLocator, calc_ephems
+from skyloc.core import SSOLocator, SpiceLocator, StarLocator
 from skyloc.keteutils import (
     KETE_ASTEROIDS_PHYSICS,
     KETE_PLANETS,
@@ -95,7 +95,9 @@ def _strict_core_ephemerides_from_reference_vectors(utc_iso):
         add_jds=True,
     )
     for _, row in geo_loc.eph.iterrows():
-        key = "saturn_barycenter" if row["desig"] == "saturn barycenter" else row["desig"]
+        key = (
+            "saturn_barycenter" if row["desig"] == "saturn barycenter" else row["desig"]
+        )
         rows[key] = row
 
     return rows
@@ -329,9 +331,7 @@ class TestSSOLocatorReferenceEphemerides:
             non_gravs=False,
             drop_major_asteroids=False,
         )
-        loc.states_propagated_jd0 = [
-            _state_from_reference(utc_iso, "15", desig="15")
-        ]
+        loc.states_propagated_jd0 = [_state_from_reference(utc_iso, "15", desig="15")]
         loc.fov_state_check(use_spice_for_loaded=False)
         loc.calc_ephems(
             sort_by=None,
@@ -357,9 +357,7 @@ class TestSSOLocatorSpiceReplacement:
     With drop_major_asteroids=False: raw n-body is used; self-collision may yield NaN.
     """
 
-    def test_drop_major_true_separates_vesta(
-        self, sample_orb_vesta, sample_fovlist
-    ):
+    def test_drop_major_true_separates_vesta(self, sample_orb_vesta, sample_fovlist):
         """With drop_major_asteroids=True, Vesta is in _spice_asteroid_orb not orb."""
         loc = SSOLocator(
             fovs=sample_fovlist,
@@ -477,7 +475,9 @@ class TestSSOLocatorSpiceReplacement:
             orb=sample_orb_vesta,
             drop_major_asteroids=True,
         )
-        loc.states_propagated_jd0 = [_state_from_reference(REFERENCE_TIMES_UTC[0], "15")]
+        loc.states_propagated_jd0 = [
+            _state_from_reference(REFERENCE_TIMES_UTC[0], "15")
+        ]
 
         loc.fov_state_check(
             include_asteroids=include_asteroids,
@@ -856,3 +856,123 @@ class TestSpiceUtils:
         is_loaded, name = is_spk_loaded("500@399")
         assert is_loaded is True
         assert name == "399"
+
+
+def _synthetic_ephem_state(desig, fov, pos):
+    """Create a deterministic state for local ephemeris tests."""
+    return kete.State(
+        desig=desig,
+        jd=fov.observer.jd,
+        pos=kete.Vector(pos, frame=kete.Frames.Ecliptic),
+        vel=kete.Vector([0.0, 0.0, 0.0], frame=kete.Frames.Ecliptic),
+        center_id=10,
+    )
+
+
+class TestSSOLocatorSpins:
+    """Test SSOLocator spin/pole model plumbing."""
+
+    def test_spins_sequence_normalizes_by_original_orb_rows(
+        self, sample_orb_multi, sample_fovlist
+    ):
+        """Row-aligned spin sequences are stored by designation."""
+        from skyloc.geometry import Pole
+
+        pole = Pole(0.0, 90.0, frame="ecliptic")
+        loc = SSOLocator(
+            fovs=sample_fovlist,
+            orb=sample_orb_multi,
+            spins=[pole, None],
+        )
+
+        assert loc.spins == {"15 Eunomia": pole}
+
+    def test_spins_unknown_designation_raises_keyerror(
+        self, sample_orb_multi, sample_fovlist
+    ):
+        """Unknown spin keys fail at construction time."""
+        from skyloc.geometry import Pole
+
+        with pytest.raises(KeyError, match="unknown"):
+            SSOLocator(
+                fovs=sample_fovlist,
+                orb=sample_orb_multi,
+                spins={"unknown": Pole(0.0, 90.0, frame="ecliptic")},
+            )
+
+    def test_calc_ephems_uses_constructor_spins(self, sample_orb_multi, sample_fov):
+        """Constructor spins add subpoint columns to locator ephemerides."""
+        from skyloc.geometry import IAUSpin, Pole
+
+        spin = IAUSpin(
+            pole=Pole(0.0, 90.0, frame="ecliptic"),
+            w0=0.0,
+            wdot=360.0,
+            t0=sample_fov.observer.jd,
+        )
+        loc = SSOLocator(
+            fovs=[sample_fov],
+            orb=sample_orb_multi,
+            spins={"15 Eunomia": spin},
+        )
+        states = [
+            _synthetic_ephem_state("15 Eunomia", sample_fov, [1.2, 0.1, 0.1]),
+            _synthetic_ephem_state("1P/Halley", sample_fov, [1.4, 0.2, 0.1]),
+        ]
+        loc.fov_check_simstates = [kete.SimultaneousStates(states, fov=sample_fov)]
+
+        loc.calc_ephems(
+            sort_by=None,
+            compact=False,
+            add_obsid=False,
+            drop_obsindex=False,
+            output=None,
+        )
+
+        by_desig = loc.eph.set_index("desig")
+        assert np.isfinite(by_desig.loc["15 Eunomia", "subsol_lat"])
+        assert np.isfinite(by_desig.loc["15 Eunomia", "subobs_lon"])
+        assert np.isnan(by_desig.loc["1P/Halley", "subsol_lat"])
+        assert np.isnan(by_desig.loc["1P/Halley", "subobs_lon"])
+
+    def test_calc_ephems_spins_override_constructor_spins(
+        self, sample_orb_multi, sample_fov
+    ):
+        """Per-call spins replace constructor-level spin mappings."""
+        from skyloc.geometry import IAUSpin, Pole
+
+        constructor_spin = IAUSpin(
+            pole=Pole(0.0, 90.0, frame="ecliptic"),
+            w0=0.0,
+            wdot=360.0,
+            t0=sample_fov.observer.jd,
+        )
+        override_spin = IAUSpin(
+            pole=Pole(0.0, 90.0, frame="ecliptic"),
+            w0=0.0,
+            wdot=180.0,
+            t0=sample_fov.observer.jd,
+        )
+        loc = SSOLocator(
+            fovs=[sample_fov],
+            orb=sample_orb_multi,
+            spins={"15 Eunomia": constructor_spin},
+        )
+        states = [
+            _synthetic_ephem_state("15 Eunomia", sample_fov, [1.2, 0.1, 0.1]),
+            _synthetic_ephem_state("1P/Halley", sample_fov, [1.4, 0.2, 0.1]),
+        ]
+        loc.fov_check_simstates = [kete.SimultaneousStates(states, fov=sample_fov)]
+
+        loc.calc_ephems(
+            spins={"1P/Halley": override_spin},
+            sort_by=None,
+            compact=False,
+            add_obsid=False,
+            drop_obsindex=False,
+            output=None,
+        )
+
+        by_desig = loc.eph.set_index("desig")
+        assert np.isnan(by_desig.loc["15 Eunomia", "subsol_lat"])
+        assert np.isfinite(by_desig.loc["1P/Halley", "subsol_lat"])

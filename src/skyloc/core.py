@@ -1,8 +1,10 @@
 from functools import cached_property
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Optional
 import logging
 
-from .keteutils._kete_import import kete, require_kete
+from .keteutils._kete_import import kete
 import numpy as np
 import pandas as pd
 
@@ -28,6 +30,33 @@ logger = logging.getLogger(__name__)
 __all__ = ["locator_twice", "SSOLocator", "SpiceLocator", "StarLocator", "calc_ephems"]
 
 _EPHEM_ORB_COLS = ["H", "G", "M1", "M2", "K1", "K2", "PC"]
+
+
+def _normalize_spin_models(
+    spins, orb: pd.DataFrame, *, valid_desigs=None
+) -> Optional[dict]:
+    """Normalize spin/pole models to a designation-keyed mapping."""
+    if spins is None:
+        return None
+
+    if isinstance(spins, Mapping):
+        spin_map = {desig: body for desig, body in spins.items() if body is not None}
+    else:
+        spin_seq = list(spins)
+        if len(spin_seq) != len(orb):
+            raise ValueError("spins sequence length must match orb length.")
+        spin_map = {
+            desig: body
+            for desig, body in zip(orb["desig"].to_numpy(), spin_seq)
+            if body is not None
+        }
+
+    if valid_desigs is not None:
+        unknown = sorted(set(spin_map) - set(valid_desigs))
+        if unknown:
+            raise KeyError(f"Unknown spin designation(s): {unknown}")
+
+    return spin_map
 
 
 def locator_twice(
@@ -544,8 +573,7 @@ class StarLocator(Locator):
         desigs = self._sources["desig"].values
 
         source_vectors = [
-            kete.Vector.from_ra_dec(ra=ra, dec=dec)
-            for ra, dec in zip(ra_arr, dec_arr)
+            kete.Vector.from_ra_dec(ra=ra, dec=dec) for ra, dec in zip(ra_arr, dec_arr)
         ]
 
         results = kete.fov.fov_static_check(source_vectors, self.fovc.fovlist)
@@ -615,6 +643,7 @@ class SSOLocator(Locator):
         copy_orb=False,
         drop_major_asteroids=True,
         spice_asteroid_orb=None,
+        spins=None,
     ):
         """
         Parameters
@@ -659,18 +688,35 @@ class SSOLocator(Locator):
             pass of `locator_twice` to pass an already-filtered subset.
             If `None`, rows are extracted from `orb` by designation.
             Default is `None`.
+
+        spins : dict or sequence or `None`, optional
+            Spin/pole models for sub-observer/sub-solar point
+            calculation. Mapping keys are `"desig"` values in `orb`.
+            Sequences are row-aligned to `orb` and normalized at
+            construction time; `None` entries are ignored. Spin/pole
+            models do not affect propagation.
         """
         super().__init__(fovs)
         if copy_orb:
             orb = orb.copy()
         self._validate_orb(orb)
         self._drop_major_asteroids = drop_major_asteroids
+        self._spin_orb_desigs = orb["desig"]
+        spin_map = _normalize_spin_models(spins, orb)
 
         spice_mask = orb["desig"].isin(get_spice_asteroid_desigs())
         if spice_asteroid_orb is not None:
             self._spice_asteroid_orb = spice_asteroid_orb
         else:
             self._spice_asteroid_orb = orb.loc[spice_mask].copy()
+        if spin_map is not None:
+            valid_spin_desigs = set(orb["desig"]).union(
+                self._spice_asteroid_orb["desig"]
+            )
+            unknown_spins = sorted(set(spin_map) - valid_spin_desigs)
+            if unknown_spins:
+                raise KeyError(f"Unknown spin designation(s): {unknown_spins}")
+        self.spins = spin_map
         self._spice_asteroid_sbdbdesigs = self._spice_asteroid_orb["desig"].tolist()
         self._spice_asteroid_spkids = [
             str(KETE_ASTEROIDS_PHYSICS[desig]["spkid"])
@@ -810,7 +856,8 @@ class SSOLocator(Locator):
         ):
             logger.info(
                 "Skipping propagation: simstates already at JD %.2f (%d states)",
-                jd0, len(self.states_propagated_jd0),
+                jd0,
+                len(self.states_propagated_jd0),
             )
             return
 
@@ -831,13 +878,15 @@ class SSOLocator(Locator):
                         f"{len(selected_mask)=} does not match number of objects {n_states}"
                     )
 
-            states0 = list(kete.propagate_n_body(
-                listmask(self.states_from_orb, selected_mask),
-                jd=jd0,
-                include_asteroids=include_asteroids,
-                non_gravs=listmask(self.non_gravs, selected_mask),
-                suppress_errors=suppress_errors,
-            ))
+            states0 = list(
+                kete.propagate_n_body(
+                    listmask(self.states_from_orb, selected_mask),
+                    jd=jd0,
+                    include_asteroids=include_asteroids,
+                    non_gravs=listmask(self.non_gravs, selected_mask),
+                    suppress_errors=suppress_errors,
+                )
+            )
             logger.info("Propagated %d states to JD %.2f", len(states0), jd0)
 
         # When drop_major_asteroids=False, the user wants to see raw n-body NaN.
@@ -952,7 +1001,9 @@ class SSOLocator(Locator):
 
             if include_planets:
                 spice2check.extend(
-                    get_default_spice_targets(include_planets=True, include_asteroids=False)
+                    get_default_spice_targets(
+                        include_planets=True, include_asteroids=False
+                    )
                 )
 
             # Add any additional user-specified targets
@@ -1018,6 +1069,7 @@ class SSOLocator(Locator):
         add_jds=True,
         output=None,
         overwrite=False,
+        spins=None,
     ):
         """Calculate ephemerides for the objects in the FOVs.
 
@@ -1032,6 +1084,11 @@ class SSOLocator(Locator):
             ephemerides. This is useful especially if `add_obsid` is `True`.
             Default is `True`.
 
+        spins : dict or sequence or `None`, optional
+            Per-call spin/pole model override. If `None`, constructor
+            `spins` are used. Mapping keys are `"desig"` values; sequences
+            are row-aligned to the original constructor `orb`.
+
         """
         if self.fov_check_simstates:
             spice_desigs = set(self._spice_asteroid_orb["desig"])
@@ -1042,6 +1099,13 @@ class SSOLocator(Locator):
                 ],
                 ignore_index=True,
             )
+            spin_models = self.spins
+            if spins is not None:
+                spin_models = _normalize_spin_models(
+                    spins,
+                    pd.DataFrame({"desig": self._spin_orb_desigs}),
+                    valid_desigs=set(ephem_orb["desig"]),
+                )
             eph, obsindex = calc_ephems(
                 ephem_orb,
                 self.fov_check_simstates,
@@ -1051,6 +1115,7 @@ class SSOLocator(Locator):
                 compact=compact,
                 output=output,
                 overwrite=overwrite,
+                spins=spin_models,
             )
             if add_obsid:
                 # Add the observer designations to the ephemerides
@@ -1087,7 +1152,12 @@ class SSOLocator(Locator):
 
 
 def _calc_ephem(
-    orb, simulstates, gpar_default=0.15, rates_in_arcsec_per_min=True, sort_by=None
+    orb,
+    simulstates,
+    gpar_default=0.15,
+    rates_in_arcsec_per_min=True,
+    sort_by=None,
+    spins=None,
 ):
     """Calculate the ephemerides for the objects in the FOVs.
 
@@ -1110,11 +1180,27 @@ def _calc_ephem(
     sort_by : list, optional
         List of columns to sort the output DataFrame by. Default is ``["vmag"]``.
 
+    spins : dict or `None`, optional
+        Spin/pole models keyed by object designation. If provided,
+        matching objects receive sub-observer/sub-solar point columns.
+
     """
     # NOTE: This is generally a very fast function compared to other SSO
     #   related calculations. I did not put much effort into optimizing it.
+    geometry_spins = None
+    if spins:
+        geometry_spins = {}
+        for state in simulstates.states:
+            raw_desig = state.desig
+            mapped_desig = map_spice_name_to_desig(raw_desig)
+            if mapped_desig in spins:
+                geometry_spins[raw_desig] = spins[mapped_desig]
+            elif raw_desig in spins:
+                geometry_spins[raw_desig] = spins[raw_desig]
     geoms = calc_geometries(
-        simulstates, rates_in_arcsec_per_min=rates_in_arcsec_per_min
+        simulstates,
+        rates_in_arcsec_per_min=rates_in_arcsec_per_min,
+        spin=geometry_spins,
     )
     # Ensure designations match orb (e.g., "vesta" -> "4")
     geoms["desig"] = [map_spice_name_to_desig(d) for d in geoms["desig"]]
@@ -1242,6 +1328,7 @@ def calc_ephems(
     compact=True,
     output="eph.parq",
     overwrite=False,
+    spins=None,
     **kwargs,
 ):
     """Calculate ephemerides for the objects in the FOV.
@@ -1291,6 +1378,10 @@ def calc_ephems(
     overwrite : bool, optional
         If `True`, overwrite the output file if it already exists.
         Default is `False`.
+
+    spins : dict or `None`, optional
+        Spin/pole models keyed by object designation. If provided,
+        matching objects receive sub-observer/sub-solar point columns.
 
     **kwargs : dict, optional
         Additional keyword arguments to pass to `pandas.DataFrame.to_parquet()`.
@@ -1360,6 +1451,7 @@ def calc_ephems(
             gpar_default=gpar_default,
             rates_in_arcsec_per_min=rates_in_arcsec_per_min,
             sort_by=None,
+            spins=spins,
         )
         eph["obsindex"] = idx
         if add_jds:

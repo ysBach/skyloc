@@ -6,6 +6,7 @@ observer-centric geometries (phase angle, distances, RA/Dec, ecliptic
 coordinates), and constructing non-gravitational force models.
 """
 
+from collections.abc import Mapping
 from pathlib import Path
 import logging
 
@@ -13,7 +14,7 @@ from ._kete_import import kete, require_kete
 import numpy as np
 import pandas as pd
 
-from ..geometry import ecl2eq, eq2gal
+from ..geometry import calc_subpoints, ecl2eq, eq2gal
 from ._constants import KETE_ASTEROIDS_PHYSICS
 
 logger = logging.getLogger(__name__)
@@ -266,6 +267,7 @@ def orb2state_propagate(
 
     """
     require_kete()
+
     if output is not None and Path(output).exists() and not overwrite:
         states = None
         states0 = kete.SimultaneousStates.load_parquet(output)
@@ -304,6 +306,8 @@ def calc_geometries(
     do_obs_ecl=True,
     do_galactic=True,
     rates_in_arcsec_per_min=True,
+    pole=None,
+    spin=None,
 ):
     """Calculate phase angle alpha, distances, and lon/lats.
 
@@ -331,6 +335,16 @@ def calc_geometries(
         If `True`, the rates of right ascension and declination will be
         converted to arcsec/min. Default is `True`.
         If `False`, they will be in degrees/day (kete default).
+    pole : `~skyloc.geometry.Pole`, optional
+        Spin-axis pole. If provided, `subsol_lat` and `subobs_lat` are added
+        to output.
+    spin : `~skyloc.geometry.IAUSpin`, dict, or `None`, optional
+        IAU spin model, or spin/pole models keyed by state designation.
+        Complete `~skyloc.geometry.IAUSpin` models add `subsol_lon`
+        and `subobs_lon`; `~skyloc.geometry.Pole` models add latitude
+        columns only. Epochs follow input state epochs; normal
+        skyloc/Kete ephemeris states are already observer-light-time
+        corrected. Unmatched mapping entries do not add subpoint columns.
 
     Returns
     -------
@@ -379,6 +393,9 @@ def calc_geometries(
     to kete's ``Vector.as_equatorial`` method.
     """
     require_kete()
+    if pole is not None and spin is not None:
+        raise ValueError("Specify at most one of pole or spin.")
+
     # obs2objs = simulstates.obs_vecs
 
     _obs = simulstates.fov.observer
@@ -393,9 +410,11 @@ def calc_geometries(
     n_states = len(simulstates.states)
     desigs = []
     sun2obj_xyz = np.empty((n_states, 3), dtype=np.float64)
+    state_jds = np.empty(n_states, dtype=np.float64)
 
     for i, _state in enumerate(simulstates):
         desigs.append(_state.desig)
+        state_jds[i] = _state.jd
         # heliocentric position
         if _state.center_id != center:
             # Generally _state is relative to the Sun by kete, so it will be
@@ -413,6 +432,40 @@ def calc_geometries(
 
     # Initialize result dictionary
     geoms = {"desig": np.array(desigs)}
+
+    body = spin if spin is not None else pole
+    if isinstance(spin, Mapping):
+        if pole is not None:
+            raise ValueError("Specify at most one pole or spin.")
+        indices_by_desig = {}
+        for idx, desig in enumerate(desigs):
+            if spin.get(desig) is not None:
+                indices_by_desig.setdefault(desig, []).append(idx)
+        subpoint_geoms = {}
+        for desig, indices in indices_by_desig.items():
+            indices = np.array(indices, dtype=int)
+            subpoints = calc_subpoints(
+                object_to_sun=-sun2obj_xyz[indices],
+                object_to_observer=-obs2obj_xyz[indices],
+                body=spin[desig],
+                times=state_jds[indices],
+                frame="ecliptic",
+            )
+            for key, values in subpoints.items():
+                if key not in subpoint_geoms:
+                    subpoint_geoms[key] = np.full(n_states, np.nan)
+                subpoint_geoms[key][indices] = values
+        geoms.update(subpoint_geoms)
+    elif body is not None:
+        geoms.update(
+            calc_subpoints(
+                object_to_sun=-sun2obj_xyz,
+                object_to_observer=-obs2obj_xyz,
+                body=body,
+                times=state_jds,
+                frame="ecliptic",
+            )
+        )
 
     # Phase angle alpha: angle between (-obs2obj) and (-sun2obj)
     # This is the Sun-Object-Observer angle
@@ -488,7 +541,7 @@ def calc_geometries(
         #   e_north = (-sin(dec)*cos(ra), -sin(dec)*sin(ra), cos(dec))
         #   e_east  = (-sin(ra),           cos(ra),          0)
         #   sun_target_pa = arctan2(dot(sun2obj_eq, e_east), dot(sun2obj_eq, e_north))
-        ra_rad = np.deg2rad(geoms["ra"])   # shape (n,)
+        ra_rad = np.deg2rad(geoms["ra"])  # shape (n,)
         dec_rad = np.deg2rad(geoms["dec"])  # shape (n,)
 
         # sun2obj in ecliptic J2000, shape (n, 3) - Sun-to-target direction

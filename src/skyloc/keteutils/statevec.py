@@ -3,12 +3,13 @@
 import logging
 import numpy as np
 
+from ..geometry import ecl2eq, eq2ecl, eq2gal, gal2eq
 from ._kete_import import kete, require_kete
 from ._util import parse_frame
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["make_kete_state"]
+__all__ = ["make_kete_state", "ecl2eq", "eq2ecl", "eq2gal", "gal2eq"]
 
 
 def _state2list(states):
