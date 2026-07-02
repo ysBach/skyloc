@@ -1,140 +1,14 @@
-"""Tools related to ``State`` and ``Vector`` objects from kete.
-"""
+"""Tools related to ``State`` and ``Vector`` objects from kete."""
 
 import logging
 import numpy as np
 
-logger = logging.getLogger(__name__)
-
 from ._kete_import import kete, require_kete
 from ._util import parse_frame
 
-__all__ = ["make_kete_state", "ecl2eq", "eq2ecl", "eq2gal", "gal2eq"]
+logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Frame rotation constants (ecliptic <-> equatorial J2000)
-# ---------------------------------------------------------------------------
-
-# IAU 1976 mean obliquity of the ecliptic at J2000.0 (degrees).
-# Numerically identical to what kete uses for Vector.as_equatorial.
-_ECL_OBLIQUITY_DEG = 23.4392911
-_COS_EPS = np.cos(np.deg2rad(_ECL_OBLIQUITY_DEG))
-_SIN_EPS = np.sin(np.deg2rad(_ECL_OBLIQUITY_DEG))
-
-# Ecliptic J2000 -> equatorial J2000: rotation around x-axis by +eps
-_R_ECL2EQ = np.array(
-    [[1.0, 0.0,      0.0     ],
-     [0.0, _COS_EPS, -_SIN_EPS],
-     [0.0, _SIN_EPS,  _COS_EPS]]
-)
-# Equatorial J2000 -> ecliptic J2000: transpose (pure rotation, so R^-1 = R^T)
-_R_EQ2ECL = _R_ECL2EQ.T
-
-# Equatorial J2000 -> galactic (IAU 1958 / Hipparcos J2000 matrix)
-_R_EQ2GAL = np.array(
-    [[-0.0548755604162154, -0.8734370902348850, -0.4838350155487132],
-     [ 0.4941094278755837, -0.4448296299600112,  0.7469822444972189],
-     [-0.8676661490190047, -0.1980763734312015,  0.4559837761750669]]
-)
-
-
-def ecl2eq(xyz):
-    """Rotate ecliptic J2000 Cartesian coordinates to equatorial J2000.
-
-    Applies the IAU 1976 mean obliquity rotation (23.4392911 deg around the
-    x-axis). Numerically identical to kete's ``Vector.as_equatorial``, but
-    operates on plain numpy arrays: no per-element kete object construction.
-
-    Parameters
-    ----------
-    xyz : array_like, shape (..., 3)
-        Cartesian coordinates in the ecliptic J2000 frame (any units).
-
-    Returns
-    -------
-    np.ndarray, shape (..., 3)
-        Coordinates in the equatorial J2000 frame, same units as input.
-
-    Examples
-    --------
-    Single vector::
-
-        ecl2eq([1.0, 0.5, 0.3])
-
-    Batch of N vectors::
-
-        ecl2eq(np.random.randn(1000, 3))
-    """
-    xyz = np.asarray(xyz, dtype=float)
-    return xyz @ _R_ECL2EQ.T
-
-
-def eq2ecl(xyz):
-    """Rotate equatorial J2000 Cartesian coordinates to ecliptic J2000.
-
-    Inverse of `ecl2eq`. Numerically identical to kete's
-    ``Vector.as_ecliptic``, but operates on plain numpy arrays: no per-element
-    kete object construction.
-
-    Parameters
-    ----------
-    xyz : array_like, shape (..., 3)
-        Cartesian coordinates in the equatorial J2000 frame (any units).
-
-    Returns
-    -------
-    np.ndarray, shape (..., 3)
-        Coordinates in the ecliptic J2000 frame, same units as input.
-
-    Examples
-    --------
-    Round-trip check::
-
-        v = np.array([1.0, 0.5, 0.3])
-        assert np.allclose(v, eq2ecl(ecl2eq(v)))
-    """
-    xyz = np.asarray(xyz, dtype=float)
-    return xyz @ _R_EQ2ECL.T
-
-
-def eq2gal(xyz):
-    """Rotate equatorial J2000 Cartesian coordinates to galactic.
-
-    Applies the IAU 1958 / Hipparcos J2000 rotation. Operates on plain numpy
-    arrays. Galactic longitude wrapping to [0, 360) is left to the caller;
-    this function only rotates the Cartesian vector.
-
-    Parameters
-    ----------
-    xyz : array_like, shape (..., 3)
-        Cartesian coordinates in the equatorial J2000 frame (any units).
-
-    Returns
-    -------
-    np.ndarray, shape (..., 3)
-        Coordinates in the galactic frame, same units as input.
-    """
-    xyz = np.asarray(xyz, dtype=float)
-    return xyz @ _R_EQ2GAL.T
-
-
-def gal2eq(xyz):
-    """Rotate galactic Cartesian coordinates to equatorial J2000.
-
-    Inverse of ``eq2gal``.
-
-    Parameters
-    ----------
-    xyz : array_like, shape (..., 3)
-        Cartesian coordinates in the galactic frame (any units).
-
-    Returns
-    -------
-    np.ndarray, shape (..., 3)
-        Coordinates in the equatorial J2000 frame, same units as input.
-    """
-    xyz = np.asarray(xyz, dtype=float)
-    return xyz @ _R_EQ2GAL
+__all__ = ["make_kete_state"]
 
 
 def _state2list(states):
@@ -166,7 +40,7 @@ def _resolve_observer_pos(observer):
     """
     require_kete()
     from .fov import FOVCollection
-    
+
     if isinstance(observer, kete.State):
         xyz = np.array([observer.pos[0], observer.pos[1], observer.pos[2]], dtype=float)
         return xyz, observer.pos
@@ -182,7 +56,9 @@ def _resolve_observer_pos(observer):
 
     if isinstance(observer, FOVCollection):
         if len(observer) == 0:
-            raise ValueError("FOVCollection is empty; cannot resolve observer position.")
+            raise ValueError(
+                "FOVCollection is empty; cannot resolve observer position."
+            )
         if len(observer) > 1:
             logger.warning(
                 "FOVCollection has %d FOVs; using observer from the first FOV.",

@@ -13,8 +13,8 @@ from ._kete_import import kete, require_kete
 import numpy as np
 import pandas as pd
 
+from ..geometry import ecl2eq, eq2gal
 from ._constants import KETE_ASTEROIDS_PHYSICS
-from .statevec import ecl2eq, eq2gal
 
 logger = logging.getLogger(__name__)
 
