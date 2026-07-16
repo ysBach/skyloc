@@ -453,14 +453,18 @@ def plot_ephemeris_plotly(
         cols = tuple(
             col
             for col in _as_tuple(
-                _pick(raw_cfg, "cols", "columns", "col", "column", "shade_col", default=())
+                _pick(
+                    raw_cfg, "cols", "columns", "col", "column", "shade_col", default=()
+                )
             )
             if col is not None
         )
         required = bool(raw_cfg.get("required", False))
         if not cols:
             if required:
-                raise ValueError(f"Shade {shade_name!r} has no columns but is required.")
+                raise ValueError(
+                    f"Shade {shade_name!r} has no columns but is required."
+                )
             return None
 
         n_cols = len(cols)
@@ -480,12 +484,27 @@ def plot_ephemeris_plotly(
             None,
         )
         line_widths_full = _broadcast(
-            _pick(raw_cfg, "line_width", "line_widths", "lw", "width", "widths", default=0.0),
+            _pick(
+                raw_cfg,
+                "line_width",
+                "line_widths",
+                "lw",
+                "width",
+                "widths",
+                default=0.0,
+            ),
             n_cols,
             0.0,
         )
         line_colors_full = _broadcast(
-            _pick(raw_cfg, "line_colors", "line_color", "linecolors", "linecolor", default=None),
+            _pick(
+                raw_cfg,
+                "line_colors",
+                "line_color",
+                "linecolors",
+                "linecolor",
+                default=None,
+            ),
             n_cols,
             None,
         )
@@ -512,7 +531,9 @@ def plot_ephemeris_plotly(
             0.08,
         )
         hatch_opacities_full = _broadcast(
-            _pick(raw_cfg, "hatch_opacities", "hatch_opacity", "hatch_alpha", default=None),
+            _pick(
+                raw_cfg, "hatch_opacities", "hatch_opacity", "hatch_alpha", default=None
+            ),
             n_cols,
             None,
         )
@@ -719,9 +740,11 @@ def plot_ephemeris_plotly(
         prev_right_pos = pos
 
     # Position extra left-side axes
-    raw_left_positions = [
-        float(p) for p in _as_tuple(left_positions) if p is not None
-    ] if left_positions is not None else []
+    raw_left_positions = (
+        [float(p) for p in _as_tuple(left_positions) if p is not None]
+        if left_positions is not None
+        else []
+    )
     max_left_pos = max(domain_left - 0.02, 0.0)
     prev_left_pos = max_left_pos + 0.03
     for i, axis in enumerate(left_axes):
@@ -984,9 +1007,7 @@ def plot_ephemeris_plotly(
 
     all_numeric_cols = []
     _iter_cols = (
-        dataframe.columns
-        if hasattr(dataframe, "columns")
-        else dataframe.keys()
+        dataframe.columns if hasattr(dataframe, "columns") else dataframe.keys()
     )
     for cname in _iter_cols:
         try:
@@ -1071,7 +1092,12 @@ def save_plotly_html(
     _require_plotly()
     path = Path(path)
 
-    if not add_trace_controls and not add_axis_controls and not add_layout_controls and not add_shade_controls:
+    if (
+        not add_trace_controls
+        and not add_axis_controls
+        and not add_layout_controls
+        and not add_shade_controls
+    ):
         fig.write_html(
             path,
             include_plotlyjs=(True if standalone else "cdn"),
@@ -1138,10 +1164,18 @@ def save_plotly_html(
     shade_data = {}
     if isinstance(meta, Mapping):
         shade_data = meta.get("ephem_shade_data", {})
-    shade_bands_js = shade_data.get("bands", []) if isinstance(shade_data, Mapping) else []
-    shade_columns_js = shade_data.get("columns", {}) if isinstance(shade_data, Mapping) else {}
-    shade_col_names_js = shade_data.get("column_names", []) if isinstance(shade_data, Mapping) else []
-    shade_time_ns_js = shade_data.get("time_ns", []) if isinstance(shade_data, Mapping) else []
+    shade_bands_js = (
+        shade_data.get("bands", []) if isinstance(shade_data, Mapping) else []
+    )
+    shade_columns_js = (
+        shade_data.get("columns", {}) if isinstance(shade_data, Mapping) else {}
+    )
+    shade_col_names_js = (
+        shade_data.get("column_names", []) if isinstance(shade_data, Mapping) else []
+    )
+    shade_time_ns_js = (
+        shade_data.get("time_ns", []) if isinstance(shade_data, Mapping) else []
+    )
     raw_axis_meta = []
     if isinstance(meta, Mapping):
         raw_axis_meta = meta.get("ephem_axis_controls", [])
@@ -1408,8 +1442,9 @@ def save_plotly_html(
   <div class="controls">
     {"<details open><summary>Layout</summary><div class='small'>Adjust legend and label font sizes.</div><div id='layout-controls'></div></details>" if add_layout_controls else ""}
     {"<details open><summary>Axes</summary><div class='small'>Toggle y-axes, y-grid, positions, ranges.</div><div id='axis-controls'></div></details>" if add_axis_controls else ""}
-    {"<details><summary>Traces</summary><div class='small'>Visibility, color, width, dash.</div><div id='trace-controls'></div></details>" if add_trace_controls else ""}
+{"<details><summary>Style</summary><div class='small'>Visibility, color, width, dash.</div><div id='trace-controls'></div></details>" if add_trace_controls else ""}
     {"<details><summary>Shades</summary><div class='small'>Toggle shading, column, range, color, opacity, hatch.</div><div id='shade-controls'></div></details>" if add_shade_controls else ""}
+    {"<details><summary>Date Shades</summary><div class='small'>Toggle active region or thin line highlight by dates.</div><div id='date-shade-controls'></div></details>" if add_shade_controls else ""}
   </div>
   <div class="splitter" id="sidebar-splitter"></div>
   <div class="plot-wrapper">
@@ -1435,10 +1470,55 @@ const SHADE_COL_NAMES = {json.dumps(shade_col_names_js)};
 const SHADE_TIME_NS = {json.dumps(shade_time_ns_js)};
 
 function restyleTrace(i, prop, val) {{
-  const plot = document.getElementById(PLOT_ID);
-  const update = {{}};
-  update[prop] = val;
-  Plotly.restyle(plot, update, [i]);
+const plot = document.getElementById(PLOT_ID);
+const update = {{}};
+update[prop] = val;
+const result = Plotly.restyle(plot, update, [i]);
+if (prop === "visible") {{
+setTraceVisibleState(i, val);
+syncAxisVisibilityFromTraces();
+}}
+return result;
+}}
+
+function setTraceControlBlockAxisState(axisId, axisVisible) {{
+TRACE.forEach(t => {{
+if (t.axis !== axisId || !t._styleBlock) return;
+t._styleBlock.style.display = axisVisible ? "" : "none";
+}});
+}}
+
+function traceVisible(value) {{
+return value === true;
+}}
+
+function setTraceVisibleState(traceIndex, visibleValue) {{
+const traceInfo = TRACE.find(t => t.index === traceIndex);
+if (!traceInfo) return;
+traceInfo.visible = traceVisible(visibleValue);
+if (traceInfo._visibleInput) {{
+traceInfo._visibleInput.checked = traceInfo.visible;
+}}
+}}
+
+function setAxisLayoutVisible(axisInfo, axisVisible, update) {{
+axisInfo.visible = !!axisVisible;
+if (axisInfo._axisInput) {{
+axisInfo._axisInput.checked = !!axisVisible;
+}}
+update[axisInfo.layout_key + ".visible"] = !!axisVisible;
+setTraceControlBlockAxisState(axisInfo.axis_id, !!axisVisible);
+}}
+
+function syncAxisVisibilityFromTraces() {{
+const update = {{}};
+AXES.forEach(axis => {{
+const axisVisible = TRACE.some(t => t.axis === axis.axis_id && t.visible === true);
+setAxisLayoutVisible(axis, axisVisible, update);
+}});
+if (Object.keys(update).length > 0) {{
+relayout(update);
+}}
 }}
 
 function relayout(update) {{
@@ -1489,18 +1569,20 @@ function makeControlRow(labelText, inputEl) {{
 }}
 
 function toggleAxis(axis, state) {{
-  const axisInfo = AXES.find(a => a.axis_id === axis);
-  if (!axisInfo) return;
-  const layoutUpdate = {{}};
-  layoutUpdate[axisInfo.layout_key + ".visible"] = state;
-  relayout(layoutUpdate);
+const axisInfo = AXES.find(a => a.axis_id === axis);
+if (!axisInfo) return;
+const layoutUpdate = {{}};
+setAxisLayoutVisible(axisInfo, !!state, layoutUpdate);
+relayout(layoutUpdate);
 
-  TRACE.forEach(t => {{
-    if (t.axis === axis) {{
-      const plot = document.getElementById(PLOT_ID);
-      Plotly.restyle(plot, {{ visible: state }}, [t.index]);
-    }}
-  }});
+TRACE.forEach(t => {{
+if (t.axis === axis) {{
+setTraceVisibleState(t.index, !!state);
+const plot = document.getElementById(PLOT_ID);
+Plotly.restyle(plot, {{ visible: state }}, [t.index]);
+}}
+}});
+syncAxisVisibilityFromTraces();
 }}
 
 function setAxisPosition(axisId, rawPos) {{
@@ -1673,7 +1755,10 @@ function buildAxisControls() {{
     const chk = document.createElement("input");
     chk.type = "checkbox";
     chk.checked = !!axis.visible;
-    chk.onchange = () => toggleAxis(axis.axis_id, chk.checked);
+    axis._axisInput = chk;
+    chk.onchange = () => {{
+      toggleAxis(axis.axis_id, chk.checked);
+    }};
 
     const label = document.createElement("label");
     label.textContent = axis.label + " (" + axis.axis_id + ", " + axis.side + ")";
@@ -1768,6 +1853,11 @@ function buildTraceControls() {{
   TRACE.forEach(t => {{
     const block = document.createElement("div");
     block.className = "trace-block";
+    t._styleBlock = block;
+    const axisInfo = AXES.find(a => a.axis_id === t.axis);
+    if (axisInfo && !axisInfo.visible) {{
+      block.style.display = "none";
+    }}
 
     // Title row: checkbox + name
     const titleRow = document.createElement("div");
@@ -1776,6 +1866,7 @@ function buildTraceControls() {{
     const visibleInput = document.createElement("input");
     visibleInput.type = "checkbox";
     visibleInput.checked = !!t.visible;
+    t._visibleInput = visibleInput;
     visibleInput.addEventListener("change", () => {{
       restyleTrace(t.index, "visible", visibleInput.checked);
     }});
@@ -1990,9 +2081,148 @@ function computeShadeShapes() {{
   return shapes;
 }}
 
+let DATE_SHADES = [];
+
 function refreshShades() {{
   const shapes = computeShadeShapes();
+
+  DATE_SHADES.forEach(ds => {{
+    if (!ds.enabled || !ds.start) return;
+    const startStr = ds.start.trim();
+    if (!startStr) return;
+    const endStr = ds.end.trim() || startStr;
+
+    if (startStr === endStr) {{
+      shapes.push({{
+        type: "line",
+        xref: "x",
+        yref: "paper",
+        x0: startStr,
+        x1: startStr,
+        y0: 0,
+        y1: 1,
+        line: {{ color: ds.color, width: 2 }},
+        opacity: ds.opacity,
+        layer: "below"
+      }});
+    }} else {{
+      shapes.push({{
+        type: "rect",
+        xref: "x",
+        yref: "paper",
+        x0: startStr,
+        x1: endStr,
+        y0: 0,
+        y1: 1,
+        fillcolor: ds.color,
+        line: {{ width: 0 }},
+        opacity: ds.opacity,
+        layer: "below"
+      }});
+    }}
+  }});
+
   relayout({{shapes: shapes}});
+}}
+
+function renderDateShadeControls() {{
+  if (!ADD_SHADE_CONTROLS) return;
+  const container = document.getElementById("date-shade-controls");
+  if (!container) return;
+  container.innerHTML = "";
+
+  const addBtn = document.createElement("button");
+  addBtn.textContent = "+ Add Date Shade";
+  addBtn.style.cssText = "width:100%; margin-bottom:10px; padding:6px; cursor:pointer; font-weight:bold; border-radius:4px; border:1px solid #aaa; background:#eef;";
+  addBtn.addEventListener("click", () => {{
+    DATE_SHADES.push({{
+      id: Date.now() + Math.random(),
+      enabled: true,
+      start: "",
+      end: "",
+      color: "#ff8888",
+      opacity: 0.2
+    }});
+    renderDateShadeControls();
+    refreshShades();
+  }});
+  container.appendChild(addBtn);
+
+  DATE_SHADES.forEach(ds => {{
+    const block = document.createElement("div");
+    block.className = "trace-block";
+    block.style.position = "relative";
+
+    const delBtn = document.createElement("button");
+    delBtn.textContent = "×";
+    delBtn.style.cssText = "position:absolute; right:5px; top:5px; border:none; background:none; font-size:16px; font-weight:bold; cursor:pointer; color:#888;";
+    delBtn.addEventListener("click", () => {{
+      DATE_SHADES = DATE_SHADES.filter(x => x.id !== ds.id);
+      renderDateShadeControls();
+      refreshShades();
+    }});
+    block.appendChild(delBtn);
+
+    const enabledInput = document.createElement("input");
+    enabledInput.type = "checkbox";
+    enabledInput.checked = ds.enabled;
+    enabledInput.addEventListener("change", () => {{
+      ds.enabled = enabledInput.checked;
+      refreshShades();
+    }});
+    block.appendChild(makeControlRow("enabled", enabledInput));
+
+    const startInput = document.createElement("input");
+    startInput.type = "text";
+    startInput.placeholder = "YYYY-MM-DD";
+    startInput.value = ds.start;
+    startInput.addEventListener("input", () => {{
+      ds.start = startInput.value;
+      refreshShades();
+    }});
+    block.appendChild(makeControlRow("start date", startInput));
+
+    const endInput = document.createElement("input");
+    endInput.type = "text";
+    endInput.placeholder = "YYYY-MM-DD (opt)";
+    endInput.value = ds.end;
+    endInput.addEventListener("input", () => {{
+      ds.end = endInput.value;
+      refreshShades();
+    }});
+    block.appendChild(makeControlRow("end date", endInput));
+
+    const compactRow = document.createElement("div");
+    compactRow.className = "compact-row";
+
+    const colorInput = document.createElement("input");
+    colorInput.type = "color";
+    colorInput.value = normalizeColor(ds.color);
+    colorInput.addEventListener("input", () => {{
+      ds.color = colorInput.value;
+      refreshShades();
+    }});
+    compactRow.appendChild(colorInput);
+
+    const opacityInput = document.createElement("input");
+    opacityInput.type = "number";
+    opacityInput.min = "0";
+    opacityInput.max = "1";
+    opacityInput.step = "0.05";
+    opacityInput.value = ds.opacity;
+    opacityInput.addEventListener("input", () => {{
+      const val = parseFloat(opacityInput.value);
+      if (!Number.isNaN(val)) {{
+        ds.opacity = val;
+        refreshShades();
+      }}
+    }});
+    compactRow.appendChild(opacityInput);
+
+    block.appendChild(makeControlRow("style", compactRow));
+
+    container.appendChild(block);
+  }});
 }}
 
 function buildShadeControls() {{
@@ -2109,11 +2339,25 @@ buildLayoutControls();
 buildAxisControls();
 buildTraceControls();
 buildShadeControls();
+renderDateShadeControls();
 if (SHADE_BANDS.some(b => b.initially_hidden)) refreshShades();
 
 // Sync sidebar range inputs on any relayout (zoom, double-click reset, etc.)
 const _plotEl = document.getElementById(PLOT_ID);
 if (_plotEl) {{
+  _plotEl.on("plotly_restyle", function(eventData) {{
+    const update = eventData[0] || {{}};
+    const indices = eventData[1] || TRACE.map(t => t.index);
+    if (!Object.prototype.hasOwnProperty.call(update, "visible")) return;
+
+    const visibleValues = Array.isArray(update.visible) ? update.visible : [update.visible];
+    indices.forEach((traceIndex, idx) => {{
+      const valueIndex = Math.min(idx, visibleValues.length - 1);
+      setTraceVisibleState(traceIndex, visibleValues[valueIndex]);
+    }});
+    syncAxisVisibilityFromTraces();
+  }});
+
   _plotEl.on("plotly_relayout", function(ed) {{
     AXES.forEach(axis => {{
       if (!axis._minInput || !axis._maxInput) return;

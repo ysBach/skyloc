@@ -4,12 +4,16 @@ import sys
 
 import click
 import numpy as np
+from astropy.time import Time
 
-from ._ephem_common import epoch_jds_from_range
-from .query_horizons import _plot_from_df
+from skyloc.geometry import IAUSpin, Pole
 from skyloc.keteutils._kete_import import kete, require_kete
 from skyloc.keteutils.spice import is_spk_loaded
+from skyloc.plotutils.plot_ephem import plot_ephemeris_plotly
 from skyloc.utils import utc2tdb
+
+from ._ephem_common import epoch_jds_from_range
+from .plot_ephem import _build_default_axis_configs
 
 
 def _parse_objids(objid):
@@ -87,6 +91,7 @@ def _calculate_local_ephemeris(
     *,
     include_asteroids=True,
     non_gravs=True,
+    spins=None,
 ):
     from skyloc.core import SSOLocator
     from skyloc.query import query_orb_by_desig
@@ -105,6 +110,7 @@ def _calculate_local_ephemeris(
         orb=orb,
         non_gravs=non_gravs,
         drop_major_asteroids=False,
+        spins=spins,
     )
     loc.propagate_n_body(
         jd0=jd0,
@@ -128,26 +134,51 @@ def _calculate_local_ephemeris(
     return eph
 
 
+def _plot_from_df(eph_df, plot_path, *, compact):
+    """Generate default interactive HTML plot for local ephemerides."""
+    if compact:
+        from skyloc.ioutils.ephemeris import EPH_DTYPES_BASE, parse_compact_ephem
+
+        df = parse_compact_ephem(eph_df, dtypes=EPH_DTYPES_BASE)
+    else:
+        df = eph_df
+
+    if "jd_utc" in df.columns:
+        times = Time(df["jd_utc"].to_numpy(), format="jd", scale="utc")
+    elif "jd_tdb" in df.columns:
+        times = Time(df["jd_tdb"].to_numpy(), format="jd", scale="tdb")
+    else:
+        times = np.arange(len(df))
+
+    plot_ephemeris_plotly(
+        times,
+        df,
+        axis_configs=_build_default_axis_configs(df),
+        output_html=plot_path,
+    )
+
+
 @click.command(name="calc-ephem")
 @click.argument("objid")
 @click.option(
-    "-o", "--output", required=True, type=click.Path(),
+    "-o",
+    "--output",
+    required=True,
+    type=click.Path(),
     help="Output Parquet file path.",
 )
 @click.option(
     "--start",
     default=None,
     help=(
-        "Start time (ISO format, e.g. '2025-01-01'). "
-        "If omitted, uses the current time."
+        "Start time (ISO format, e.g. '2025-01-01'). If omitted, uses the current time."
     ),
 )
 @click.option(
     "--stop",
     default=None,
     help=(
-        "Stop time (ISO format, e.g. '2026-01-01'). "
-        "If omitted, uses the current time."
+        "Stop time (ISO format, e.g. '2026-01-01'). If omitted, uses the current time."
     ),
 )
 @click.option(
@@ -184,10 +215,7 @@ def _calculate_local_ephemeris(
 @click.option(
     "--compact/--no-compact",
     default=True,
-    help=(
-        "Compact the output Parquet (scaled int + HEALPix). "
-        "Default: --compact."
-    ),
+    help=("Compact the output Parquet (scaled int + HEALPix). Default: --compact."),
 )
 @click.option(
     "--plot",
@@ -195,6 +223,45 @@ def _calculate_local_ephemeris(
     default=None,
     type=click.Path(),
     help="If given, also save an interactive HTML plot to this path.",
+)
+@click.option(
+    "--spin-lon",
+    type=float,
+    default=None,
+    help="Ecliptic/equatorial/galactic spin longitude in degrees.",
+)
+@click.option(
+    "--spin-lat",
+    type=float,
+    default=None,
+    help="Ecliptic/equatorial/galactic spin latitude in degrees.",
+)
+@click.option(
+    "--spin-frame",
+    type=click.Choice(
+        ["ecliptic", "equatorial", "galactic", "ecl", "eq", "gal"], case_sensitive=False
+    ),
+    default="ecliptic",
+    show_default=True,
+    help="Reference frame for --spin-lon/--spin-lat. Accepts 'ecl' for ecliptic, 'eq' for equatorial, 'gal' for galactic.",
+)
+@click.option(
+    "--spin-w0",
+    type=float,
+    default=None,
+    help="Prime meridian angle W0 at epoch t0 in degrees (requires --spin-wdot and --spin-t0).",
+)
+@click.option(
+    "--spin-wdot",
+    type=float,
+    default=None,
+    help="Prime meridian rotation rate wdot in degrees/day (requires --spin-w0 and --spin-t0).",
+)
+@click.option(
+    "--spin-t0",
+    type=float,
+    default=None,
+    help="Epoch t0 in TDB Julian days for the prime meridian (requires --spin-w0 and --spin-wdot).",
 )
 @click.option(
     "--include-asteroids/--no-include-asteroids",
@@ -220,15 +287,70 @@ def calc_ephem_cli(
     in_tdb,
     compact,
     plot_path,
+    spin_lon,
+    spin_lat,
+    spin_frame,
+    spin_w0,
+    spin_wdot,
+    spin_t0,
     include_asteroids,
     non_gravs,
 ):
     """Calculate local ephemerides and save to Parquet.
 
     OBJID is a target object identifier, or comma-separated identifiers.
+
+    Examples::
+
+        calc-ephem 203 -o pompeja.parq --start 2026-01-01 \
+            --stop 2026-02-01 --step 1d \
+            --spin-lon 131.8 --spin-lat 40.8 \
+            --spin-frame ecl --plot pompeja.html
+
+    The example computes 203 Pompeja with spin pole lambda1=131.8 deg,
+    beta1=+40.8 deg in the ecliptic frame, then writes an interactive HTML
+    ephemeris plot.
     """
     try:
         objids = _parse_objids(objid)
+        if (spin_lon is None) != (spin_lat is None):
+            raise ValueError("Specify both --spin-lon and --spin-lat.")
+
+        # Normalize frame names
+        frame_mapping = {
+            "ecl": "ecliptic",
+            "eq": "equatorial",
+            "gal": "galactic",
+            "ecliptic": "ecliptic",
+            "equatorial": "equatorial",
+            "galactic": "galactic",
+        }
+        spin_frame_norm = frame_mapping[spin_frame.lower()]
+
+        # Validation for IAUSpin parameters
+        w_params = [spin_w0, spin_wdot, spin_t0]
+        any_w = any(x is not None for x in w_params)
+        all_w = all(x is not None for x in w_params)
+
+        if any_w and not all_w:
+            raise ValueError(
+                "To specify prime meridian rotation, all of --spin-w0, --spin-wdot, and --spin-t0 must be provided."
+            )
+
+        spins = None
+        if spin_lon is not None:
+            if len(objids) != 1:
+                raise ValueError("Spin CLI options require exactly one OBJID.")
+            pole = Pole(spin_lon, spin_lat, frame=spin_frame_norm)
+            if all_w:
+                spins = [IAUSpin(pole=pole, w0=spin_w0, wdot=spin_wdot, t0=spin_t0)]
+            else:
+                spins = [pole]
+        elif any_w:
+            raise ValueError(
+                "To specify prime meridian rotation (--spin-w0/wdot/t0), you must also specify --spin-lon and --spin-lat."
+            )
+
         epoch_jds_tdb = _build_epoch_jds_tdb(
             start,
             stop,
@@ -252,6 +374,7 @@ def calc_ephem_cli(
             location,
             include_asteroids=include_asteroids,
             non_gravs=non_gravs,
+            spins=spins,
         )
     except Exception as exc:
         click.echo(f"Error calculating ephemeris: {exc}", err=True)
@@ -268,7 +391,7 @@ def calc_ephem_cli(
 
     if plot_path is not None:
         try:
-            _plot_from_df(None, eph_df, plot_path, compact=compact)
+            _plot_from_df(eph_df, plot_path, compact=compact)
             click.echo(f"Saved interactive HTML -> {plot_path}", err=True)
         except ImportError:
             click.echo(

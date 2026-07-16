@@ -13,14 +13,19 @@ import click
 @click.command(name="ephem2plotly")
 @click.argument("input_file", type=click.Path(exists=True))
 @click.option(
-    "-o", "--output", required=True, type=click.Path(),
+    "-o",
+    "--output",
+    required=True,
+    type=click.Path(),
     help="Output HTML file path.",
 )
 @click.option("--width", default=1200, type=int, help="Figure width in pixels.")
 @click.option("--height", default=800, type=int, help="Figure height in pixels.")
 @click.option("--title", default="Interactive ephemeris", help="HTML document title.")
 @click.option(
-    "--no-webgl", is_flag=True, default=False,
+    "--no-webgl",
+    is_flag=True,
+    default=False,
     help="Disable WebGL (use standard SVG traces instead).",
 )
 def ephem2plotly_cli(input_file, output, width, height, title, no_webgl):
@@ -53,9 +58,7 @@ def ephem2plotly_cli(input_file, output, width, height, title, no_webgl):
     df = pd.read_parquet(input_file)
 
     # ---- detect and decompress compacted columns ----
-    has_compacted = any(
-        "*" in col or "_hpidx_" in col for col in df.columns
-    )
+    has_compacted = any("*" in col or "_hpidx_" in col for col in df.columns)
     if has_compacted:
         from skyloc.ioutils.ephemeris import EPH_DTYPES_BASE
 
@@ -102,9 +105,7 @@ def ephem2plotly_cli(input_file, output, width, height, title, no_webgl):
         click.echo(f"Error generating plot: {exc}", err=True)
         sys.exit(1)
 
-    click.echo(
-        f"Saved interactive HTML ({len(df)} points) -> {output}", err=True
-    )
+    click.echo(f"Saved interactive HTML ({len(df)} points) -> {output}", err=True)
 
 
 def _build_default_axis_configs(df):
@@ -117,54 +118,109 @@ def _build_default_axis_configs(df):
 
     configs = {}
 
-    if "dec" in df.columns:
-        configs["dec"] = dict(
-            cols=("dec",), side="left", title="Dec [deg]",
-            color="#1f77b4",
-        )
-
     if "vmag" in df.columns:
         configs["vmag"] = dict(
-            cols=("vmag",), side="right", title="V mag",
-            color="#d62728", invert=True,
+            cols=("vmag",),
+            side="right",
+            title="V mag",
+            color="#d62728",
+            invert=True,
         )
 
     r_cols = tuple(c for c in ("r_hel", "r_obs") if c in df.columns)
     if r_cols:
         configs["dist"] = dict(
-            cols=r_cols, side="right", title="Distance [AU]",
-            color=("#2ca02c", "#ff7f0e")[:len(r_cols)],
-            dash=("solid", "dot")[:len(r_cols)],
-            names=("r_hel", "r_obs")[:len(r_cols)],
+            cols=r_cols,
+            side="right",
+            title="Distance [AU]",
+            color=("#2ca02c", "#ff7f0e")[: len(r_cols)],
+            dash=("solid", "dot")[: len(r_cols)],
+            names=("r_hel", "r_obs")[: len(r_cols)],
         )
 
     if "alpha" in df.columns:
         configs["alpha"] = dict(
-            cols=("alpha",), side="right", title="Phase angle [deg]",
+            cols=("alpha",),
+            side="right",
+            title="Phase angle [deg]",
             color="#9467bd",
         )
 
-    if "ra" in df.columns:
-        configs["ra"] = dict(
-            cols=("ra",), side="right", title="RA [deg]",
-            color="#8c564b",
-        )
-
-    rate_cols = tuple(
-        c for c in ("racosdec_rate", "dec_rate") if c in df.columns
-    )
+    rate_cols = tuple(c for c in ("racosdec_rate", "dec_rate") if c in df.columns)
     if rate_cols:
         configs["rates"] = dict(
-            cols=rate_cols, side="right", title="Rate [\"/min]",
-            color=("#e377c2", "#bcbd22")[:len(rate_cols)],
-            dash=("solid", "dot")[:len(rate_cols)],
+            cols=rate_cols,
+            side="right",
+            title='Rate ["/min]',
+            color=("#e377c2", "#bcbd22")[: len(rate_cols)],
+            dash=("solid", "dot")[: len(rate_cols)],
             names=rate_cols,
+            initially_hidden=True,
         )
 
     if "sky_motion" in df.columns:
         configs["sky_motion"] = dict(
-            cols=("sky_motion",), side="right", title="Sky motion [\"/min]",
+            cols=("sky_motion",),
+            side="right",
+            title='Sky motion ["/min]',
             color="#17becf",
+        )
+
+    longitude_cols = tuple(
+        c for c in ("ra", "hel_ecl_lon", "obs_ecl_lon", "glx_lon") if c in df.columns
+    )
+    if longitude_cols:
+        configs["longitude"] = dict(
+            cols=longitude_cols,
+            side="right",
+            title="Longitude [deg]",
+            color=("#8c564b", "#393b79", "#637939", "#5254a3")[: len(longitude_cols)],
+            dash=("solid", "dot", "dash", "dashdot")[: len(longitude_cols)],
+            names=longitude_cols,
+            unit="deg",
+            initially_hidden=True,
+        )
+
+    latitude_cols = tuple(
+        c for c in ("dec", "hel_ecl_lat", "obs_ecl_lat", "glx_lat") if c in df.columns
+    )
+    if latitude_cols:
+        configs["latitude"] = dict(
+            cols=latitude_cols,
+            side="right",
+            title="Latitude [deg]",
+            color=("#1f77b4", "#393b79", "#637939", "#8ca252")[: len(latitude_cols)],
+            dash=("solid", "dot", "dash", "dashdot")[: len(latitude_cols)],
+            names=latitude_cols,
+            unit="deg",
+            range=(-90, 90),
+            initially_hidden=True,
+        )
+
+    sublat_cols = tuple(c for c in ("subsol_lat", "subobs_lat") if c in df.columns)
+    if sublat_cols:
+        configs["sub_lat"] = dict(
+            cols=sublat_cols,
+            side="right",
+            title="Sub-point lat [deg]",
+            color=("#e6ab02", "#7570b3")[: len(sublat_cols)],
+            dash=("solid", "dot")[: len(sublat_cols)],
+            names=sublat_cols,
+            unit="deg",
+            initially_hidden=True,
+        )
+
+    sublon_cols = tuple(c for c in ("subsol_lon", "subobs_lon") if c in df.columns)
+    if sublon_cols:
+        configs["sub_lon"] = dict(
+            cols=sublon_cols,
+            side="right",
+            title="Sub-point lon [deg]",
+            color=("#e6ab02", "#7570b3")[: len(sublon_cols)],
+            dash=("solid", "dot")[: len(sublon_cols)],
+            names=sublon_cols,
+            unit="deg",
+            initially_hidden=True,
         )
 
     # Fallback: if nothing matched, grab first few numeric columns
