@@ -1,9 +1,10 @@
 # Very simple utility functions
 from itertools import compress, repeat
 
-from astropy.time import Time
 import numpy as np
+from astropy.time import Time
 
+from .consts import AU_KM_IAU2012, AU_KM_SPICE, S_PER_DAY
 from .ioutils import all_world2pix_infov, infov2d
 
 __all__ = [
@@ -19,15 +20,6 @@ __all__ = [
     "all_world2pix_infov",
     "infov2d",
 ]
-
-
-# Conversion constants
-# IAU 2012 exact definition: 1 AU = 149597870.700 km
-AU_KM_IAU2012 = 1.49597870700e8  # km
-# SPICE/NAIF DE-405 era value: 1 AU = 149597870.691 km
-AU_KM_SPICE = 1.49597870691e8  # km
-# Seconds per day (exact)
-DAY_S = 86400.0
 
 
 def au2km(x, use_spice=False):
@@ -87,7 +79,7 @@ def kmps2aupd(x, use_spice=False):
         Velocity in AU/day.
     """
     au_km = AU_KM_SPICE if use_spice else AU_KM_IAU2012
-    return x * DAY_S / au_km
+    return x * S_PER_DAY / au_km
 
 
 def aupd2kmps(x, use_spice=False):
@@ -107,7 +99,7 @@ def aupd2kmps(x, use_spice=False):
         Velocity in km/s.
     """
     au_km = AU_KM_SPICE if use_spice else AU_KM_IAU2012
-    return x * au_km / DAY_S
+    return x * au_km / S_PER_DAY
 
 
 def tdb2utc(tdb, format="jd"):
@@ -150,5 +142,3 @@ def zip_iters(*args):
     """
     n = len(next(arg for arg in args if np.ndim(arg) > 0))
     return zip(*(as_iter(x, n) for x in args))
-
-

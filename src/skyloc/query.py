@@ -7,6 +7,7 @@ from warnings import warn
 import numpy as np
 import pandas as pd
 
+from .consts import S_PER_DAY
 from .configs import KETE_SBDB2KETECOLS, KETE_SBDB_MINIMUM_FIELDS
 from .jplsbdb import SBDBQuery, sanitize_sbdb, cols2bools_sbdb
 
@@ -185,7 +186,7 @@ def fetch_orb(
             import time
 
             # delta-time in days
-            dt = (time.time() - output.stat().st_mtime) / 86400
+            dt = (time.time() - output.stat().st_mtime) / S_PER_DAY
             update_output = dt > update_output
 
     else:
