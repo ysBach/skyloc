@@ -219,6 +219,7 @@ def horizons_vector(
     invert=False,
     return_arr=False,
     try_spice=False,
+    spin=None,
     **kwargs,
 ):
     """Get the state vector from JPL Horizons ("vector query").
@@ -316,6 +317,11 @@ def horizons_vector(
         bodies with loaded SPK (see `skyloc.KETE_LOADED_SPKS` and
         `is_spk_loaded`). Default is `False`.
 
+    spin : `~skyloc.geometry.Pole` or `~skyloc.geometry.IAUSpin`, optional
+        If provided, append sub-solar and sub-observer latitude columns. A
+        complete `~skyloc.geometry.IAUSpin` also appends longitude columns.
+        ``refplane="body"`` is not supported with spin geometry.
+
     **kwargs : dict, optional
         Additional keyword arguments to pass to
         `~astroquery.jplhorizons.Horizons.vectors`. See
@@ -332,6 +338,21 @@ def horizons_vector(
     vel : numpy.ndarray, optional
         The velocity vector in au/day or km/s, if `return_arr` is `True`.
     """
+    if spin is not None:
+        if refplane == "body":
+            raise ValueError('refplane="body" is not supported with spin geometry.')
+        try:
+            geometry_frame = {"ecliptic": "ecliptic", "earth": "equatorial"}[refplane]
+        except KeyError as exc:
+            raise ValueError(
+                'spin geometry requires refplane="ecliptic" or "earth".'
+            ) from exc
+
+        from .geometry import IAUSpin, Pole
+
+        if not isinstance(spin, (Pole, IAUSpin)):
+            raise TypeError("spin must be a Pole or IAUSpin instance.")
+
     from astroquery.jplhorizons import Horizons
 
     is_loaded_obs, _obsid = is_spk_loaded(obsid)
@@ -405,6 +426,47 @@ def horizons_vector(
                 "Check with `spice_units=False` to ensure the input is "
                 "in the correct format, or if JPL output is correct."
             ) from e
+
+    if spin is not None:
+        from .geometry import calc_subpoints
+
+        sun_vecs = horizons_vector(
+            epochs=epochs,
+            obsid=obsid,
+            location="@10",
+            id_type=id_type,
+            depochs=depochs,
+            aberrations=aberrations,
+            refplane=refplane,
+            spice_units=spice_units,
+            invert=False,
+            return_arr=False,
+            try_spice=try_spice,
+            **kwargs,
+        )
+
+        def _position_array(table):
+            return np.column_stack(
+                [table[column].to(u.au).value for column in ("x", "y", "z")]
+            )
+
+        if "tdb_in" in vecs.colnames:
+            subpoint_times = np.asarray(vecs["tdb_in"], dtype=float)
+        else:
+            datetime_jd = vecs["datetime_jd"]
+            if getattr(datetime_jd, "unit", None) is None:
+                subpoint_times = np.asarray(datetime_jd, dtype=float)
+            else:
+                subpoint_times = np.asarray(datetime_jd.to_value(u.day), dtype=float)
+        subpoints = calc_subpoints(
+            object_to_sun=-_position_array(sun_vecs),
+            object_to_observer=-_position_array(vecs),
+            body=spin,
+            times=subpoint_times,
+            frame=geometry_frame,
+        )
+        for column, values in subpoints.items():
+            vecs[column] = values
 
     if invert:
         # Invert position and velocity vectors
