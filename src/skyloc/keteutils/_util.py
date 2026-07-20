@@ -85,7 +85,16 @@ def parse_frame(frame):
     if isinstance(frame, kete.Frames):
         return frame
     if isinstance(frame, str):
-        return getattr(kete.Frames, frame)
+        frame_names = {
+            "ecliptic": "Ecliptic",
+            "equatorial": "Equatorial",
+            "fk4": "FK4",
+            "galactic": "Galactic",
+        }
+        try:
+            return getattr(kete.Frames, frame_names[frame.lower()])
+        except KeyError as exc:
+            raise ValueError(f"Unknown frame: {frame}") from exc
     if frame is None:
         return None
     raise ValueError(f"Unknown frame type: {frame}")

@@ -1,9 +1,11 @@
 """Tools related to ``State`` and ``Vector`` objects from kete."""
 
 import logging
+
 import numpy as np
 
 from ..geometry import ecl2eq, eq2ecl, eq2gal, gal2eq
+from ..utils import as_iter
 from ._kete_import import kete, require_kete
 from ._util import parse_frame
 
@@ -22,14 +24,84 @@ def _state2list(states):
 
 
 @require_kete
-def _resolve_observer_pos(observer):
+def _state_as_hel_ecl(state):
+    """Return a Kete state in the Sun-centred ecliptic frame.
+
+    It never mutates the caller's state.
+    """
+    if not isinstance(state, kete.State):
+        raise TypeError(f"Expected kete.State, got {type(state).__name__}.")
+    if state.center_id == 10 and state.frame == kete.Frames.Ecliptic:
+        return state
+    try:
+        return state.change_center(10).as_ecliptic
+    except Exception as exc:
+        raise ValueError(
+            "Could not convert kete.State to a Sun-centred ecliptic state. "
+            "Its center must be SPICE-resolvable at the state epoch."
+        ) from exc
+
+
+def _require_obs_epoch(observer_state, jd_tdb_obs, observer_kind):
+    """Require a state-backed observer to be at the observation epoch."""
+    observer_jd = float(observer_state.jd)
+    if not np.isfinite(observer_jd):
+        raise ValueError(f"{observer_kind} observer JD must be finite.")
+    if observer_jd != jd_tdb_obs:
+        raise ValueError(
+            f"{observer_kind} observer JD must exactly equal jd_tdb_obs; "
+            f"got {observer_jd:.12f} and {jd_tdb_obs:.12f}."
+        )
+
+
+def _validated_xyz(vec: "kete.Vector", what: str) -> tuple[np.ndarray, "kete.Vector"]:
+    """Return finite Cartesian components from an ecliptic Kete vector."""
+    xyz = np.array([vec[0], vec[1], vec[2]], dtype=float)
+    if not np.all(np.isfinite(xyz)):
+        raise ValueError(f"{what} position must be finite.")
+    return xyz, vec
+
+
+@require_kete
+def _as_kete_vector(value, frame=None):
+    """Return `value` as a `kete.Vector`.
+
+    Parameters
+    ----------
+    value : array_like or `kete.Vector`
+        If `kete.Vector`, returned unchanged. Otherwise treated as a numeric
+        array_like and wrapped in a `kete.Vector`.
+
+    frame : `kete.Frames`, str, or None, optional
+        Frame of the array-like `value`. Ignored if `value` is already a
+        `kete.Vector`. If `None`, defaults to `kete.Frames.Ecliptic`. If
+        a `str`, parsed via `parse_frame`.
+    """
+    if isinstance(value, kete.Vector):
+        return value
+    frame = kete.Frames.Ecliptic if frame is None else parse_frame(frame)
+    return kete.Vector(value, frame=frame)
+
+
+@require_kete
+def _resolve_obs_pos(observer, jd_tdb_obs, *, frame=None):
     """Resolve observer into Cartesian xyz array and kete.Vector.
 
     Parameters
     ----------
     observer : object
-        One of kete.State, kete.Vector, FOVCollection, kete FOV object,
-        or array_like with shape (3,).
+        One of `~kete.State`, `~kete.Vector`, `~skyloc.FOVCollection`, `~kete.FOV`
+        object, or array_like with shape (3,). States and state-backed FOV
+        observers are converted to Sun-centred ecliptic coordinates. Vectors
+        are converted only in frame and arrays must already represent
+        heliocentric positions.
+    jd_tdb_obs : float
+        Observation epoch JD (TDB). State-backed observer inputs must have
+        exactly this epoch. Epochless vectors and arrays are accepted.
+    frame : kete.Frames, str, or None, optional
+        Frame of an array-like observer. `None` assumes
+        `kete.Frames.Ecliptic`. The value is ignored, with a warning, for
+        State, Vector, and FOV inputs because they carry their own frame.
 
     Returns
     -------
@@ -39,21 +111,22 @@ def _resolve_observer_pos(observer):
     vec : kete.Vector
         Observer position as a kete.Vector.
     """
-    require_kete()
     from .fov import FOVCollection
 
+    if frame is not None and (
+        isinstance(observer, (kete.State, kete.Vector, FOVCollection))
+        or (hasattr(observer, "observer") and hasattr(observer.observer, "pos"))
+    ):
+        logger.warning(
+            "frame is ignored because this observer input carries its own frame."
+        )
+
     if isinstance(observer, kete.State):
-        xyz = np.array([observer.pos[0], observer.pos[1], observer.pos[2]], dtype=float)
-        return xyz, observer.pos
+        _require_obs_epoch(observer, jd_tdb_obs, "State")
+        return _validated_xyz(_state_as_hel_ecl(observer).pos, "Observer state")
 
     if isinstance(observer, kete.Vector):
-        xyz = np.array([observer[0], observer[1], observer[2]], dtype=float)
-        return xyz, observer
-
-    if hasattr(observer, "observer") and hasattr(observer.observer, "pos"):
-        obspos = observer.observer.pos
-        xyz = np.array([obspos[0], obspos[1], obspos[2]], dtype=float)
-        return xyz, obspos
+        return _validated_xyz(observer.as_ecliptic, "Observer vector")
 
     if isinstance(observer, FOVCollection):
         if len(observer) == 0:
@@ -65,9 +138,15 @@ def _resolve_observer_pos(observer):
                 "FOVCollection has %d FOVs; using observer from the first FOV.",
                 len(observer),
             )
-        obspos = observer[0].observer.pos
-        xyz = np.array([obspos[0], obspos[1], obspos[2]], dtype=float)
-        return xyz, obspos
+        _require_obs_epoch(observer[0].observer, jd_tdb_obs, "FOVCollection")
+        return _validated_xyz(
+            _state_as_hel_ecl(observer[0].observer).pos,
+            "FOVCollection observer",
+        )
+
+    if hasattr(observer, "observer") and hasattr(observer.observer, "pos"):
+        _require_obs_epoch(observer.observer, jd_tdb_obs, "FOV")
+        return _validated_xyz(_state_as_hel_ecl(observer.observer).pos, "FOV observer")
 
     xyz = np.asarray(observer, dtype=float).reshape(-1)
     if xyz.shape != (3,):
@@ -75,7 +154,9 @@ def _resolve_observer_pos(observer):
             "observer must be kete.State, kete.Vector, FOV/FOVCollection, "
             "or array_like with shape (3,)."
         )
-    return xyz, kete.Vector(xyz)
+    if not np.all(np.isfinite(xyz)):
+        raise ValueError("Observer array must contain only finite values.")
+    return _validated_xyz(_as_kete_vector(xyz, frame).as_ecliptic, "Observer array")
 
 
 @require_kete
@@ -113,19 +194,8 @@ def make_kete_state(
         `kete.Frames.Ecliptic`. Only used when `pos_au`/`vel_aupd` are numeric
         arrays (not `kete.Vector` objects).
     """
-    if isinstance(pos_au, kete.Vector):
-        pos = pos_au
-    else:
-        if pos_frame is None:
-            pos_frame = kete.Frames.Ecliptic
-        pos = kete.Vector(pos_au, frame=parse_frame(pos_frame))
-
-    if isinstance(vel_aupd, kete.Vector):
-        vel = vel_aupd
-    else:
-        if vel_frame is None:
-            vel_frame = kete.Frames.Ecliptic
-        vel = kete.Vector(vel_aupd, frame=parse_frame(vel_frame))
+    pos = _as_kete_vector(pos_au, pos_frame)
+    vel = _as_kete_vector(vel_aupd, vel_frame)
 
     return kete.State(
         desig=state_desig,
@@ -134,6 +204,24 @@ def make_kete_state(
         vel=vel,
         center_id=center_id,
     )
+
+
+def _broadcast_or_validate_length(value, nsize, name):
+    """Broadcast a scalar `value` to `nsize` copies, or validate its length.
+
+    Backs the per-epoch parameters of `make_kete_states`: a scalar (or a
+    `str`/`bytes`) is repeated for every epoch, while an array-like value
+    must already have length `nsize`.
+    """
+    if np.ndim(value) == 0 or isinstance(value, (str, bytes)):
+        return as_iter(value, nsize)
+    values = list(value)
+    if len(values) != nsize:
+        raise ValueError(
+            f"`{name}` must be a scalar or have the same length as `jd_tdb`. "
+            f"Got {len(values) = } and {nsize = }."
+        )
+    return values
 
 
 # FIXME: Under Development
@@ -147,17 +235,17 @@ def make_kete_states(
     pos_frame=None,
     vel_frame=None,
 ):
-    """Convenience function to create a `kete.State` object(s).
+    """Convenience function to create one or many `kete.State` object(s).
 
     **Requires kete**: This function needs kete to be installed.
-    Install with: ``pip install skyloc[kete]``
 
     Parameters
     ----------
-    state_desig : str, array_like
-        Name of the observer `State` used in the RectanlgeFOV object.
-        If `jd_tdb` is array-like, this should be a string of the same length
-        as `jd_tdb`.
+    state_desig : str or array_like of str
+        Name of the observer `State`. If `jd_tdb` is a scalar, this must be
+        a single `str`. If `jd_tdb` is array-like, this may be a single
+        `str` (broadcast to every epoch) or an array-like of `str` with the
+        same length as `jd_tdb`.
 
     jd_tdb : float or `kete.Time` or array_like
         The time of the state in TDB jd time, see `kete.Time`.
@@ -171,8 +259,8 @@ def make_kete_states(
         If `kete.Vector` objects are provided, their existing frames are used
         and `pos_frame`/`vel_frame` parameters are ignored for those inputs.
         If `jd_tdb` is array-like, these should also be array-like with
-        the same length as `jd_tdb` along the first axis (i.e.,
-        `pos_au.shape[0]` must match `jd_tdb.shape[0]`).
+        the same length as `jd_tdb` along the first axis, holding one
+        numeric array or `kete.Vector` per epoch.
 
     center_id : int, array-like, optional
         The NAIF ID of the center of the state. Default is `399` (Earth).
@@ -180,100 +268,65 @@ def make_kete_states(
 
     pos_frame, vel_frame : `kete.Frames`, str, None, or array-like of such, optional
         The frame of the position and velocity. Default is None, which uses
-        `kete.Frames.Ecliptic`. Only used when `pos_au`/`vel_aupd` are numeric
-        arrays (not `kete.Vector` objects).
+        `kete.Frames.Ecliptic`. Only used when the corresponding `pos_au`/
+        `vel_aupd` entry is numeric (not a `kete.Vector`).
         If array-like, it should have the same length as `jd_tdb`.
 
+    Returns
+    -------
+    `kete.State` or list of `kete.State`
+        A single state when `jd_tdb` is scalar; otherwise a list with one
+        state per epoch, in the same order as `jd_tdb`.
     """
-    require_kete()
-    import numpy as np
-    from ..utils import as_iter
-
-    if pos_frame is None:
-        pos_frame = kete.Frames.Ecliptic
-    if vel_frame is None:
-        vel_frame = kete.Frames.Ecliptic
-
-    if np.size(jd_tdb) == 1:
-        if isinstance(pos_au, kete.Vector):
-            pos = pos_au
-        else:
-            pos = kete.Vector(pos_au, frame=parse_frame(pos_frame))
-
-        if isinstance(vel_aupd, kete.Vector):
-            vel = vel_aupd
-        else:
-            vel = kete.Vector(vel_aupd, frame=parse_frame(vel_frame))
-
-        return kete.State(
-            desig=state_desig,
-            jd=jd_tdb,
-            pos=pos,
-            vel=vel,
+    if np.ndim(jd_tdb) == 0:
+        return make_kete_state(
+            state_desig,
+            jd_tdb,
+            pos_au,
+            vel_aupd,
             center_id=center_id,
+            pos_frame=pos_frame,
+            vel_frame=vel_frame,
         )
 
-    pos_au = np.atleast_2d(pos_au)
-    vel_aupd = np.atleast_2d(vel_aupd)
-    nsize = jd_tdb.shape[0]
-    state_desig = as_iter(state_desig, nsize)  # ensure it's iterable
+    jd_list = list(jd_tdb)
+    nsize = len(jd_list)
 
-    # if state_desig:
-
-    if pos_au.shape[0] != nsize:
+    pos_list = list(pos_au)
+    vel_list = list(vel_aupd)
+    if len(pos_list) != nsize:
         raise ValueError(
             f"`pos_au` and `jd_tdb` must have the same length along the first axis. "
-            f"Got {pos_au.shape[0] = } and {jd_tdb.shape[0] = }."
+            f"Got {len(pos_list) = } and {nsize = }."
         )
-    if vel_aupd.shape[0] != nsize:
+    if len(vel_list) != nsize:
         raise ValueError(
             f"`vel_aupd` and `jd_tdb` must have the same length along the first axis. "
-            f"Got {vel_aupd.shape[0] = } and {jd_tdb.shape[0] = }."
+            f"Got {len(vel_list) = } and {nsize = }."
         )
 
-    if np.size(center_id) != 1 and np.size(center_id) != nsize:
-        raise ValueError(
-            f"`center_id` must be a scalar or have the same length as `jd_tdb`. "
-            f"Got {np.size(center_id) = } and {jd_tdb.shape[0] = }."
+    desig_iter = _broadcast_or_validate_length(state_desig, nsize, "state_desig")
+    center_iter = _broadcast_or_validate_length(center_id, nsize, "center_id")
+    pos_frame_iter = _broadcast_or_validate_length(pos_frame, nsize, "pos_frame")
+    vel_frame_iter = _broadcast_or_validate_length(vel_frame, nsize, "vel_frame")
+
+    return [
+        make_kete_state(
+            _desig,
+            _jd,
+            _pos,
+            _vel,
+            center_id=_cen,
+            pos_frame=_pf,
+            vel_frame=_vf,
         )
-
-    if np.size(pos_frame) != 1 and np.size(pos_frame) != nsize:
-        raise ValueError(
-            f"`pos_frame` must be a scalar or have the same length as `jd_tdb`. "
-            f"Got {np.size(pos_frame) = } and {jd_tdb.shape[0] = }."
+        for _jd, _pos, _vel, _desig, _cen, _pf, _vf in zip(
+            jd_list,
+            pos_list,
+            vel_list,
+            desig_iter,
+            center_iter,
+            pos_frame_iter,
+            vel_frame_iter,
         )
-
-    if np.size(vel_frame) != 1 and np.size(vel_frame) != nsize:
-        raise ValueError(
-            f"`vel_frame` must be a scalar or have the same length as `jd_tdb`. "
-            f"Got {np.size(vel_frame) = } and {jd_tdb.shape[0] = }."
-        )
-
-    center_id = as_iter(center_id, nsize)
-    pos_frame = as_iter(pos_frame, nsize)
-    vel_frame = as_iter(vel_frame, nsize)
-    states = []
-
-    for _jd, _pos, _vel, _cen, _pf, _vf in zip(
-        jd_tdb, pos_au, vel_aupd, center_id, pos_frame, vel_frame
-    ):
-        if isinstance(_pos, kete.Vector):
-            pos = _pos
-        else:
-            pos = kete.Vector(_pos, frame=_pf)
-
-        if isinstance(_vel, kete.Vector):
-            vel = _vel
-        else:
-            vel = kete.Vector(_vel, frame=_vf)
-
-        states.append(
-            kete.State(
-                desig=state_desig,
-                jd=_jd,
-                pos=pos,
-                vel=vel,
-                center_id=_cen,
-            )
-        )
-    return states
+    ]
