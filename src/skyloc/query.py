@@ -277,7 +277,10 @@ def query_orb_by_desig(
     Returns
     -------
     orb : `~pandas.DataFrame`
-        Orbit table in a kete/skyloc-compatible schema.
+        Orbit table in a kete/skyloc-compatible schema.  When SBDB supplies
+        fitted comet non-gravitational parameters, the table preserves `A1`,
+        `A2`, `A3`, `DT`, and the supported ``g(r)`` law fields `alpha`,
+        `r_0`, `m`, `n`, and `k` for `make_nongravs_models`.
     """
     desigs = _normalize_desigs(desigs)
     if not desigs:
@@ -458,6 +461,11 @@ def _query_single_orb_by_search(
         "A2": _to_float(mpars.get("A2"), unit="au / d2"),
         "A3": _to_float(mpars.get("A3"), unit="au / d2"),
         "DT": _to_float(mpars.get("DT"), unit="d"),
+        "alpha": _to_float(mpars.get("ALN")),
+        "r_0": _to_float(mpars.get("R0"), unit="au"),
+        "m": _to_float(mpars.get("NM")),
+        "n": _to_float(mpars.get("NN")),
+        "k": _to_float(mpars.get("NK")),
     }
     return "ok", row, None
 

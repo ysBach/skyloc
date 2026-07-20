@@ -133,7 +133,8 @@ def make_nongravs_models(
         Default parameters for the non-gravitational model. If `orb` contains
         columns for these (`c_alpha`, `c_r0`, `c_m`, `c_n`, `c_k`), the
         values will be used as `.fillna()` defaults if scalar or `orb[col] =
-        value` if array-like.
+        value` if array-like. Array-like defaults must be one-dimensional and
+        contain one value per original row of `orb`.
 
     Returns
     -------
@@ -176,11 +177,20 @@ def make_nongravs_models(
         [c_alpha, c_r0, c_m, c_n, c_k],
         [alpha, r_0, m, n, k],
     ):
-        if col in orb_ng.columns:  # If scalar value
-            orb_ng[col] = orb_ng[col].fillna(val)
-        else:  # If the column does not exist in the DataFrame,
-            # Fill with scalar or array value
-            orb_ng[col] = val
+        if np.ndim(val) == 0:
+            if col in orb_ng.columns:
+                orb_ng[col] = orb_ng[col].fillna(val)
+            else:
+                orb_ng[col] = val
+            continue
+
+        values = np.asarray(val)
+        if values.ndim != 1 or values.size != nobj:
+            raise ValueError(
+                f"Array default for {col!r} must be one-dimensional with length {nobj}; "
+                f"got shape {values.shape}."
+            )
+        orb_ng[col] = values[m_ng]
 
     non_gravs = np.array([None] * nobj)
 
