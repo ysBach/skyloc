@@ -319,7 +319,7 @@ def calc_geometries(
     pole=None,
     spin=None,
 ):
-    """Calculate phase angle alpha, distances, and lon/lats.
+    """Calculate phase angle alpha, solar elongation, distances, and lon/lats.
 
     **Requires kete**: This function needs kete to be installed.
     Install with: ``pip install skyloc[kete]``
@@ -362,7 +362,17 @@ def calc_geometries(
         The geometries of the objects, including the following:
 
         - alpha : np.ndarray
-            The phase angles in degrees.
+            The phase angles (Sun-Object-Observer) in degrees.
+        - elong : np.ndarray
+            The solar elongation angles (Target-Observer-Sun) in degrees, in the
+            range ``[0, 180]``.
+        - elong_lead : np.ndarray
+            Boolean leading/trailing flag. For non-degenerate geometry,
+            ``True`` means that the target is at increasing observer-centered
+            ecliptic longitude from the Sun (leading), and ``False`` means
+            decreasing longitude (trailing). If the Sun and target are exactly
+            collinear in ecliptic longitude, the direction is undefined and
+            ``False`` is returned.
         - r_hel, r_obs : np.ndarray
             The heliocentric and observer-centric distances in AU.
         - ra, dec : np.ndarray
@@ -477,14 +487,33 @@ def calc_geometries(
             )
         )
 
+    # r_obs is also needed for solar elongation, so compute it for every call.
+    # Keeping this vectorized avoids an additional per-object calculation in
+    # the ephemeris path.
+    r_obs = np.linalg.norm(obs2obj_xyz, axis=1)
+    sun2obs_dist = np.linalg.norm(sun2obs_xyz)
+
+    # Solar elongation: angle between the observer-to-target and
+    # observer-to-Sun vectors (Target-Observer-Sun).
+    with np.errstate(divide="ignore", invalid="ignore"):
+        cos_elong = -np.sum(obs2obj_xyz * sun2obs_xyz, axis=1) / (r_obs * sun2obs_dist)
+        elong = np.rad2deg(np.arccos(np.clip(cos_elong, -1.0, 1.0)))
+
+    # Identify the leading side using the ecliptic-frame z component of
+    # (observer-to-Sun) x (observer-to-target). Positive is increasing
+    # observer-centered ecliptic longitude from Sun to target.
+    cross_z = sun2obs_xyz[1] * obs2obj_xyz[:, 0] - sun2obs_xyz[0] * obs2obj_xyz[:, 1]
+    geoms["elong"] = elong
+    geoms["elong_lead"] = cross_z > 0.0
+
     # Phase angle alpha: angle between (-obs2obj) and (-sun2obj)
     # This is the Sun-Object-Observer angle
     # cos(alpha) = dot(-obs2obj, -sun2obj) / (|obs2obj| * |sun2obj|)
     #            = dot(obs2obj, sun2obj) / (|obs2obj| * |sun2obj|)
     if do_alpha or do_dists:
-        # NOTE: r_hel and r_obs are computed if do_alpha or do_dists is True.
+        # NOTE: r_hel is computed if do_alpha or do_dists is True; r_obs was
+        # computed above because it is also required for elongation.
         r_hel = np.linalg.norm(sun2obj_xyz, axis=1)  # |sun2obj|
-        r_obs = np.linalg.norm(obs2obj_xyz, axis=1)  # |obs2obj|
 
         if do_alpha:
             # Dot product of obs2obj and sun2obj for each object

@@ -18,6 +18,8 @@ EPH_DTYPES_BASE : dict
     **Precision notes:**
 
     - ``alpha``: ±5" precision, covers 0-180 deg phase angle
+    - ``elong``: ±5" precision, covers 0-180 deg solar elongation
+    - ``elong_lead``: boolean leading/trailing flag, stored unchanged
     - ``r_hel``, ``r_obs``: ±0.02 LD precision, covers 0-65.535 AU
     - ``racosdec_rate``, ``dec_rate``: ±0.5 mas/min precision, covers ±32.7675 "/min
     - ``sky_motion``: ±0.5 mas/min precision, 0-65.535 "/min
@@ -74,6 +76,8 @@ __all__ = [
 #
 # Precision notes:
 #   - alpha: ±5" precision, covers 0-180 deg phase angle
+#   - elong: ±5" precision, covers 0-180 deg solar elongation
+#   - elong_lead: boolean leading/trailing flag, stored unchanged
 #   - r_hel, r_obs: 1.e-3au=±0.2 LD precision (~±75_000 km), covers 0-65.535 AU
 #   - racosdec_rate, dec_rate: ±0.5 mas/min precision, covers ±32.7675 "/min
 #   - sky_motion: ±0.5 mas/min precision, covers 0-65.535 "/min
@@ -92,6 +96,7 @@ __all__ = [
 # }
 EPH_DTYPES_BASE = {
     "alpha": (360, "uint16", 65535, "float64"),
+    "elong": (360, "uint16", 65535, "float64"),
     "r_hel": (1, "float32", 0, "float64"),
     "r_obs": (1, "float32", 0, "float64"),
     "racosdec_rate": (1, "float32", 0, "float64"),

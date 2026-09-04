@@ -1401,7 +1401,17 @@ def calc_ephems(
     -----
     Included columns are::
         - alpha :
-            The phase angles in degrees.
+            The phase angles (Sun-Object-Observer) in degrees.
+        - elong :
+            The solar elongation angles (Target-Observer-Sun) in degrees, in the
+            range ``[0, 180]``.
+        - elong_lead :
+            Boolean leading/trailing flag. For non-degenerate geometry,
+            ``True`` means that the target is at increasing observer-centered
+            ecliptic longitude from the Sun (leading), and ``False`` means
+            decreasing longitude (trailing). If the Sun and target are exactly
+            collinear in ecliptic longitude, the direction is undefined and
+            ``False`` is returned.
         - r_hel, r_obs :
             The heliocentric and observer-centric distances in AU.
         - ra, dec :
