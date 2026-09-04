@@ -610,7 +610,6 @@ def horizons_quick(
         try:
             return obj.ephemerides(
                 extra_precision=True,
-                quantities=",".join(map(str, range(1, 49))),
                 **kwargs,
             )
         except ValueError as e:
@@ -653,7 +652,6 @@ def horizons_quick(
             new_obj = Horizons(id=new_id, location=location, epochs=obj.epochs)
             return new_obj.ephemerides(
                 extra_precision=True,
-                quantities=",".join(map(str, range(1, 49))),
                 **kwargs,
             )
 
