@@ -1,6 +1,7 @@
 """Tests for kete-backed propagation and ephemeris restoration."""
 
 import numpy as np
+import pandas as pd
 import pytest
 
 import kete
@@ -50,6 +51,114 @@ class TestMakeNonGravModels:
         assert models[0] is not None
         assert isinstance(models[0], kete.propagation.NonGravModel)
 
+    def test_fitted_comet_law_is_forwarded_to_kete(self, monkeypatch):
+        """A complete fitted JPL law reaches Kete without default replacement."""
+        captured = {}
+
+        def fake_new_comet(**kwargs):
+            captured.update(kwargs)
+            return object()
+
+        monkeypatch.setattr(kete.propagation.NonGravModel, "new_comet", fake_new_comet)
+        fitted = {
+            "A1": 1.1e-8,
+            "A2": -2.2e-8,
+            "A3": 3.3e-8,
+            "DT": 4.5,
+            "alpha": 1.0,
+            "r_0": 1.0,
+            "m": 2.0,
+            "n": 0.0,
+            "k": 0.0,
+        }
+
+        models = make_nongravs_models(pd.DataFrame([fitted]))
+
+        assert models[0] is not None
+        expected = {
+            "a1": fitted["A1"],
+            "a2": fitted["A2"],
+            "a3": fitted["A3"],
+            "dt": fitted["DT"],
+            "alpha": fitted["alpha"],
+            "r_0": fitted["r_0"],
+            "m": fitted["m"],
+            "n": fitted["n"],
+            "k": fitted["k"],
+        }
+        assert captured == expected
+
+    def test_array_law_defaults_align_to_original_orbit_rows(self, monkeypatch):
+        """Array defaults replace fitted-law values at matching orbit rows."""
+        captured = []
+
+        def fake_new_comet(**kwargs):
+            captured.append(kwargs)
+            return object()
+
+        monkeypatch.setattr(kete.propagation.NonGravModel, "new_comet", fake_new_comet)
+        orb = pd.DataFrame(
+            {
+                "A1": [1.0, 0.0, 3.0, 0.0],
+                "A2": [0.0, 0.0, 0.0, 0.0],
+                "A3": [0.0, 0.0, 0.0, 0.0],
+                "DT": [0.0, 0.0, 0.0, 0.0],
+                "alpha": [np.nan, 9.0, 0.9, 8.0],
+                "m": [np.nan, 7.0, 0.7, 6.0],
+            }
+        )
+
+        models = make_nongravs_models(
+            orb,
+            m_ng=[True, False, True, False],
+            alpha=[10.0, 20.0, 30.0, 40.0],
+            r_0=[100.0, 200.0, 300.0, 400.0],
+            m=[1000.0, 2000.0, 3000.0, 4000.0],
+            n=[10000.0, 20000.0, 30000.0, 40000.0],
+            k=[100000.0, 200000.0, 300000.0, 400000.0],
+        )
+
+        assert models[1] is None
+        assert models[3] is None
+        assert captured == [
+            {
+                "a1": 1.0,
+                "a2": 0.0,
+                "a3": 0.0,
+                "dt": 0.0,
+                "alpha": 10.0,
+                "r_0": 100.0,
+                "m": 1000.0,
+                "n": 10000.0,
+                "k": 100000.0,
+            },
+            {
+                "a1": 3.0,
+                "a2": 0.0,
+                "a3": 0.0,
+                "dt": 0.0,
+                "alpha": 30.0,
+                "r_0": 300.0,
+                "m": 3000.0,
+                "n": 30000.0,
+                "k": 300000.0,
+            },
+        ]
+
+    def test_array_law_defaults_reject_incompatible_length(self):
+        """Array defaults must provide one value for every original orbit row."""
+        orb = pd.DataFrame(
+            {
+                "A1": [1.0, 0.0, 3.0],
+                "A2": [0.0, 0.0, 0.0],
+                "A3": [0.0, 0.0, 0.0],
+                "DT": [0.0, 0.0, 0.0],
+            }
+        )
+
+        with pytest.raises(ValueError, match="alpha.*length.*3"):
+            make_nongravs_models(orb, alpha=[1.0, 2.0])
+
 
 def _state_from_reference(utc_iso, target_key, desig=None):
     ref = reference_state(utc_iso, target_key)
@@ -98,7 +207,9 @@ def _ephemerides_from_reference_vectors(utc_iso):
     )
 
     for _, row in eph.iterrows():
-        key = "saturn_barycenter" if row["desig"] == "saturn barycenter" else row["desig"]
+        key = (
+            "saturn_barycenter" if row["desig"] == "saturn barycenter" else row["desig"]
+        )
         rows[key] = row
 
     return rows
@@ -189,6 +300,71 @@ class TestReferenceVectorEphemerisRestoration:
 class TestCalcGeometriesInvariants:
     """Basic local invariants for calc_geometries."""
 
+    def test_elongation_and_leading_flag_use_target_observer_sun_geometry(self):
+        """Elongation is unsigned and the flag identifies the leading side."""
+        utc_iso = REFERENCE_TIMES_UTC[0]
+        observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
+        target_state = _state_from_reference(utc_iso, "15", desig="15")
+        fov = _wide_fov(observer_state)
+        ss = kete.SimultaneousStates([target_state], fov=fov)
+
+        geoms = calc_geometries(ss)
+        sun2obs = np.array(observer_state.pos, dtype=float)
+        sun2target = np.array(target_state.pos, dtype=float)
+        obs2target = sun2target - sun2obs
+        cos_elong = np.dot(obs2target, -sun2obs) / (
+            np.linalg.norm(obs2target) * np.linalg.norm(sun2obs)
+        )
+        expected = np.rad2deg(np.arccos(np.clip(cos_elong, -1.0, 1.0)))
+
+        elong = geoms["elong"]
+        elong_lead = geoms["elong_lead"]
+        cross_z = sun2obs[1] * obs2target[0] - sun2obs[0] * obs2target[1]
+
+        np.testing.assert_allclose(elong, expected, rtol=1e-12)
+        np.testing.assert_array_equal(elong_lead, cross_z > 0.0)
+        assert elong_lead.dtype == np.bool_
+
+    def test_elong_lead_identifies_leading_and_trailing(self):
+        """True means increasing ecliptic longitude from Sun to target."""
+        jd = 2460000.5
+        observer_state = kete.State(
+            desig="geocenter",
+            jd=jd,
+            pos=kete.Vector([1.0, 0.0, 0.0], frame=kete.Frames.Ecliptic),
+            vel=kete.Vector([0.0, 0.0, 0.0], frame=kete.Frames.Ecliptic),
+            center_id=10,
+        )
+        target_states = [
+            kete.State(
+                desig="leading",
+                jd=jd,
+                pos=kete.Vector([2.0, -1.0, 0.0], frame=kete.Frames.Ecliptic),
+                vel=kete.Vector([0.0, 0.0, 0.0], frame=kete.Frames.Ecliptic),
+                center_id=10,
+            ),
+            kete.State(
+                desig="trailing",
+                jd=jd,
+                pos=kete.Vector([2.0, 1.0, 0.0], frame=kete.Frames.Ecliptic),
+                vel=kete.Vector([0.0, 0.0, 0.0], frame=kete.Frames.Ecliptic),
+                center_id=10,
+            ),
+            kete.State(
+                desig="opposition",
+                jd=jd,
+                pos=kete.Vector([2.0, 0.0, 0.0], frame=kete.Frames.Ecliptic),
+                vel=kete.Vector([0.0, 0.0, 0.0], frame=kete.Frames.Ecliptic),
+                center_id=10,
+            ),
+        ]
+        ss = kete.SimultaneousStates(target_states, fov=_wide_fov(observer_state))
+
+        geoms = calc_geometries(ss)
+
+        np.testing.assert_allclose(geoms["elong"], [135.0, 135.0, 180.0])
+        np.testing.assert_array_equal(geoms["elong_lead"], [True, False, False])
+
     def test_sky_motion_is_rate_norm(self):
         utc_iso = REFERENCE_TIMES_UTC[0]
         observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
@@ -223,3 +399,146 @@ class TestCalcGeometriesInvariants:
         # fixed IAU 1976 mean obliquity rather than astropy's full frame chain.
         np.testing.assert_allclose(diff_lon, 0.0, atol=1e-5)
         np.testing.assert_allclose(geoms["glx_lat"], c.galactic.b.deg, atol=1e-5)
+
+    def test_subpoints_are_pole_gated_and_latitudes_match_vectors(self):
+        """calc_geometries adds subpoints only when a pole/spin is supplied."""
+        from skyloc.geometry import Pole
+
+        utc_iso = REFERENCE_TIMES_UTC[0]
+        observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
+        target_state = _state_from_reference(utc_iso, "15", desig="15")
+        fov = _wide_fov(observer_state)
+        ss = kete.SimultaneousStates([target_state], fov=fov)
+
+        base = calc_geometries(ss)
+        assert "subsol_lat" not in base
+        assert "subobs_lat" not in base
+
+        pole = Pole(0.0, 90.0, frame="ecliptic")
+        geoms = calc_geometries(ss, pole=pole)
+
+        sun2obj = np.array(
+            [[target_state.pos[0], target_state.pos[1], target_state.pos[2]]],
+            dtype=float,
+        )
+        sun2obs = np.array(
+            [observer_state.pos[0], observer_state.pos[1], observer_state.pos[2]],
+            dtype=float,
+        )
+        obs2obj = sun2obj - sun2obs
+        expected_subsol_lat = np.rad2deg(
+            np.arcsin((-sun2obj[:, 2]) / np.linalg.norm(sun2obj, axis=1))
+        )
+        expected_subobs_lat = np.rad2deg(
+            np.arcsin((-obs2obj[:, 2]) / np.linalg.norm(obs2obj, axis=1))
+        )
+
+        np.testing.assert_allclose(geoms["subsol_lat"], expected_subsol_lat)
+        np.testing.assert_allclose(geoms["subobs_lat"], expected_subobs_lat)
+        assert "subsol_lon" not in geoms
+        assert "subobs_lon" not in geoms
+
+    def test_complete_spin_adds_subpoint_longitudes(self):
+        """calc_geometries adds subpoint longitudes for complete IAU spin."""
+        from skyloc.geometry import IAUSpin, Pole
+
+        utc_iso = REFERENCE_TIMES_UTC[0]
+        observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
+        target_state = _state_from_reference(utc_iso, "15", desig="15")
+        fov = _wide_fov(observer_state)
+        ss = kete.SimultaneousStates([target_state], fov=fov)
+        spin = IAUSpin(
+            pole=Pole(0.0, 90.0, frame="ecliptic"),
+            w0=0.0,
+            wdot=360.0,
+            t0=target_state.jd,
+        )
+
+        geoms = calc_geometries(ss, spin=spin)
+
+        assert "subsol_lon" in geoms
+        assert "subobs_lon" in geoms
+        assert np.all((0.0 <= geoms["subsol_lon"]) & (geoms["subsol_lon"] < 360.0))
+        assert np.all((0.0 <= geoms["subobs_lon"]) & (geoms["subobs_lon"] < 360.0))
+
+    def test_spin_mapping_applies_subpoints_by_designation(self):
+        """calc_geometries applies mapped spins only to matching designations."""
+        from skyloc.geometry import IAUSpin, Pole
+
+        utc_iso = REFERENCE_TIMES_UTC[0]
+        observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
+        target_state = _state_from_reference(utc_iso, "15", desig="15")
+        other_state = _state_from_reference(utc_iso, "433", desig="433")
+        fov = _wide_fov(observer_state)
+        ss = kete.SimultaneousStates([target_state, other_state], fov=fov)
+        spin = IAUSpin(
+            pole=Pole(0.0, 90.0, frame="ecliptic"),
+            w0=0.0,
+            wdot=360.0,
+            t0=target_state.jd,
+        )
+
+        geoms = calc_geometries(ss, spin={"15": spin})
+
+        assert np.isfinite(geoms["subsol_lat"][0])
+        assert np.isfinite(geoms["subobs_lat"][0])
+        assert np.isfinite(geoms["subsol_lon"][0])
+        assert np.isfinite(geoms["subobs_lon"][0])
+        assert np.isnan(geoms["subsol_lat"][1])
+        assert np.isnan(geoms["subobs_lat"][1])
+        assert np.isnan(geoms["subsol_lon"][1])
+        assert np.isnan(geoms["subobs_lon"][1])
+
+    def test_spin_mapping_with_pole_emits_latitudes_only(self):
+        """Mapped pole models emit latitude columns without longitude columns."""
+        from skyloc.geometry import Pole
+
+        utc_iso = REFERENCE_TIMES_UTC[0]
+        observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
+        target_state = _state_from_reference(utc_iso, "15", desig="15")
+        other_state = _state_from_reference(utc_iso, "433", desig="433")
+        fov = _wide_fov(observer_state)
+        ss = kete.SimultaneousStates([target_state, other_state], fov=fov)
+
+        geoms = calc_geometries(ss, spin={"15": Pole(0.0, 90.0, frame="ecliptic")})
+
+        assert "subsol_lat" in geoms
+        assert "subobs_lat" in geoms
+        assert "subsol_lon" not in geoms
+        assert "subobs_lon" not in geoms
+        assert np.isfinite(geoms["subsol_lat"][0])
+        assert np.isnan(geoms["subsol_lat"][1])
+
+    def test_unknown_only_spin_mapping_emits_no_subpoint_columns(self):
+        """Unknown-only spin mappings leave calc_geometries output minimal."""
+        from skyloc.geometry import Pole
+
+        utc_iso = REFERENCE_TIMES_UTC[0]
+        observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
+        target_state = _state_from_reference(utc_iso, "15", desig="15")
+        fov = _wide_fov(observer_state)
+        ss = kete.SimultaneousStates([target_state], fov=fov)
+
+        geoms = calc_geometries(ss, spin={"missing": Pole(0.0, 90.0, frame="ecliptic")})
+
+        assert "subsol_lat" not in geoms
+        assert "subobs_lat" not in geoms
+        assert "subsol_lon" not in geoms
+        assert "subobs_lon" not in geoms
+
+    def test_spin_mapping_rejects_global_pole(self):
+        """Mapped spin models cannot be combined with a global pole."""
+        from skyloc.geometry import Pole
+
+        utc_iso = REFERENCE_TIMES_UTC[0]
+        observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
+        target_state = _state_from_reference(utc_iso, "15", desig="15")
+        fov = _wide_fov(observer_state)
+        ss = kete.SimultaneousStates([target_state], fov=fov)
+
+        with pytest.raises(ValueError, match="pole.*spin|spin.*pole"):
+            calc_geometries(
+                ss,
+                pole=Pole(0.0, 90.0, frame="ecliptic"),
+                spin={"15": Pole(0.0, 90.0, frame="ecliptic")},
+            )

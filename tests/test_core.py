@@ -345,6 +345,8 @@ class TestSSOLocatorReferenceEphemerides:
         assert ("obsindex" not in loc.eph.columns) is drop_obsindex
         assert ("jd_tdb" in loc.eph.columns) is add_jds
         assert ("jd_utc" in loc.eph.columns) is add_jds
+        assert "elong" in loc.eph.columns
+        assert "elong_lead" in loc.eph.columns
 
 
 @pytest.mark.integration

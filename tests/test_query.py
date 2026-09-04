@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 import requests
+from astropy import units as u
 from astropy.table import Table
 from astropy.time import Time
 
@@ -102,6 +103,111 @@ def test_query_orb_by_desig_strict_raises_on_missing(monkeypatch):
             drop_impacted=False,
             drop_unreliable=False,
         )
+
+
+def test_query_orb_by_desig_maps_fitted_jpl_comet_law(monkeypatch):
+    """One-object SBDB queries preserve fitted JPL comet-law parameters."""
+    from astroquery.jplsbdb import SBDB
+
+    def fake_query(*args, **kwargs):
+        return {
+            "object": {"des": "C/CO2 law", "kind": "c"},
+            "orbit": {
+                "elements": {},
+                "model_pars": {
+                    "A1": 1.1e-8 * u.au / u.day**2,
+                    "A2": -2.2e-8 * u.au / u.day**2,
+                    "A3": 3.3e-8 * u.au / u.day**2,
+                    "DT": 4.5 * u.day,
+                    "ALN": 1.0 * u.one,
+                    "R0": 1.0 * u.au,
+                    "NM": 2.0 * u.one,
+                    "NN": 0.0 * u.one,
+                    "NK": 0.0 * u.one,
+                },
+            },
+        }
+
+    monkeypatch.setattr(SBDB, "query", fake_query)
+
+    orb = query.query_orb_by_desig(
+        "C/CO2 law",
+        drop_impacted=False,
+        drop_unreliable=False,
+        kind2bools=False,
+        neo2bool=False,
+        pha2bool=False,
+        twobody2bool=False,
+    )
+
+    np.testing.assert_array_equal(
+        orb.loc[0, ["alpha", "r_0", "m", "n", "k"]],
+        [1.0, 1.0, 2.0, 0.0, 0.0],
+    )
+    np.testing.assert_array_equal(
+        orb.loc[0, ["A1", "A2", "A3", "DT"]],
+        [1.1e-8, -2.2e-8, 3.3e-8, 4.5],
+    )
+
+
+def test_query_orb_by_desig_forwards_fitted_jpl_comet_law_to_kete(monkeypatch):
+    """The public SBDB adapter preserves a fitted law through Kete construction."""
+    from astroquery.jplsbdb import SBDB
+    from skyloc.keteutils.propagate import make_nongravs_models
+
+    captured = {}
+
+    def fake_query(*args, **kwargs):
+        return {
+            "object": {"des": "C/CO2 law", "kind": "c"},
+            "orbit": {
+                "elements": {},
+                "model_pars": {
+                    "A1": 1.1e-8 * u.au / u.day**2,
+                    "A2": -2.2e-8 * u.au / u.day**2,
+                    "A3": 3.3e-8 * u.au / u.day**2,
+                    "DT": 4.5 * u.day,
+                    "ALN": 1.0 * u.one,
+                    "R0": 1.0 * u.au,
+                    "NM": 2.0 * u.one,
+                    "NN": 0.0 * u.one,
+                    "NK": 0.0 * u.one,
+                },
+            },
+        }
+
+    def fake_new_comet(**kwargs):
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(SBDB, "query", fake_query)
+    import kete
+
+    monkeypatch.setattr(kete.propagation.NonGravModel, "new_comet", fake_new_comet)
+
+    orb = query.query_orb_by_desig(
+        "C/CO2 law",
+        drop_impacted=False,
+        drop_unreliable=False,
+        kind2bools=False,
+        neo2bool=False,
+        pha2bool=False,
+        twobody2bool=False,
+    )
+    models = make_nongravs_models(orb)
+
+    assert models[0] is not None
+    assert captured == {
+        "a1": 1.1e-8,
+        "a2": -2.2e-8,
+        "a3": 3.3e-8,
+        "dt": 4.5,
+        "alpha": 1.0,
+        "r_0": 1.0,
+        "m": 2.0,
+        "n": 0.0,
+        "k": 0.0,
+    }
 
 
 class TestHorizonsVectorQuery:
@@ -213,6 +319,209 @@ class TestHorizonsVectorQuery:
         assert 0.98 < r < 1.02, f"Earth-Sun distance {r:.4f} AU unexpected"
 
 
+class TestHorizonsVectorSubpoints:
+    """Offline tests for opt-in Horizons spin geometry."""
+
+    @staticmethod
+    def _install_fake_horizons(monkeypatch):
+        import astroquery.jplhorizons as horizons_module
+
+        epochs_seen = []
+
+        class FakeHorizons:
+            def __init__(self, *, epochs, id, location, id_type=None):
+                self.epochs_input = epochs
+                if isinstance(epochs, dict):
+                    self.epochs = np.array([2460000.5, 2460001.5])
+                else:
+                    self.epochs = np.asarray(epochs, dtype=float)
+                self.id = id
+                self.location = location
+                self.id_type = id_type
+
+            def vectors(self, *, aberrations, refplane, **kwargs):
+                epochs_seen.append(
+                    {
+                        "epochs": self.epochs.copy(),
+                        "id": self.id,
+                        "location": self.location,
+                        "aberrations": aberrations,
+                        "refplane": refplane,
+                        "kwargs": kwargs,
+                    }
+                )
+                # The target's heliocentric position is (2, 0, 0) then
+                # (0, 2, 0); the observer is at (1, 0, 0) then (0, 1, 0).
+                if self.location == "@10":
+                    positions = np.array([[2.0, 0.0, 0.0], [0.0, 2.0, 0.0]])
+                else:
+                    positions = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+                table = Table()
+                if isinstance(self.epochs_input, dict):
+                    table["datetime_jd"] = self.epochs
+                else:
+                    table["datetime_jd"] = self.epochs * u.day
+                table["x"] = positions[:, 0] * u.au
+                table["y"] = positions[:, 1] * u.au
+                table["z"] = positions[:, 2] * u.au
+                table["vx"] = np.zeros(2) * u.au / u.day
+                table["vy"] = np.zeros(2) * u.au / u.day
+                table["vz"] = np.zeros(2) * u.au / u.day
+                table["range"] = np.linalg.norm(positions, axis=1) * u.au
+                return table
+
+        monkeypatch.setattr(horizons_module, "Horizons", FakeHorizons)
+        return epochs_seen
+
+    @pytest.mark.parametrize(
+        ("refplane", "pole_frame"),
+        [("ecliptic", "ecliptic"), ("earth", "equatorial")],
+    )
+    def test_pole_adds_latitudes_and_preserves_query_settings(
+        self, monkeypatch, refplane, pole_frame
+    ):
+        from skyloc.geometry import Pole, calc_subpoints
+        from skyloc.jplhorizons import horizons_vector
+
+        epochs_seen = self._install_fake_horizons(monkeypatch)
+        epochs = [2460000.5, 2460001.5]
+        pole = Pole(lon=0.0, lat=90.0, frame=pole_frame)
+
+        result = horizons_vector(
+            epochs=epochs,
+            obsid="target",
+            location="@500",
+            aberrations="astrometric",
+            refplane=refplane,
+            spin=pole,
+        )
+
+        assert "subsol_lat" in result.colnames
+        assert "subobs_lat" in result.colnames
+        assert "subsol_lon" not in result.colnames
+        assert "subobs_lon" not in result.colnames
+        np.testing.assert_allclose(result["subsol_lat"], [0.0, 0.0], atol=1e-12)
+        np.testing.assert_allclose(result["subobs_lat"], [0.0, 0.0], atol=1e-12)
+
+        assert [call["location"] for call in epochs_seen] == ["@500", "@10"]
+        for call in epochs_seen:
+            np.testing.assert_array_equal(call["epochs"], epochs)
+            assert call["aberrations"] == "astrometric"
+            assert call["refplane"] == refplane
+
+        expected = calc_subpoints(
+            object_to_sun=np.array([[-2.0, 0.0, 0.0], [0.0, -2.0, 0.0]]),
+            object_to_observer=np.array([[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]]),
+            body=pole,
+            frame=pole_frame,
+        )
+        np.testing.assert_allclose(result["subsol_lat"], expected["subsol_lat"])
+        np.testing.assert_allclose(result["subobs_lat"], expected["subobs_lat"])
+
+    def test_iau_spin_adds_longitudes(self, monkeypatch):
+        from skyloc.geometry import IAUSpin, Pole, calc_subpoints
+        from skyloc.jplhorizons import horizons_vector
+
+        self._install_fake_horizons(monkeypatch)
+        epochs = np.array([2460000.5, 2460001.5])
+        spin = IAUSpin(
+            pole=Pole(lon=0.0, lat=90.0),
+            w0=0.0,
+            wdot=90.0,
+            t0=2460000.5,
+        )
+
+        result = horizons_vector(
+            epochs=epochs,
+            obsid="target",
+            location="@500",
+            refplane="ecliptic",
+            spin=spin,
+        )
+
+        expected = calc_subpoints(
+            object_to_sun=np.array([[-2.0, 0.0, 0.0], [0.0, -2.0, 0.0]]),
+            object_to_observer=np.array([[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]]),
+            body=spin,
+            times=epochs,
+            frame="ecliptic",
+        )
+        for column in ("subsol_lon", "subobs_lon", "subsol_lat", "subobs_lat"):
+            np.testing.assert_allclose(result[column], expected[column])
+
+    def test_dict_epochs_accept_unitless_datetime_jd(self, monkeypatch):
+        from skyloc.geometry import Pole
+        from skyloc.jplhorizons import horizons_vector
+
+        self._install_fake_horizons(monkeypatch)
+        result = horizons_vector(
+            epochs={
+                "start": "2023-02-25",
+                "stop": "2023-02-26",
+                "step": "1d",
+            },
+            obsid="target",
+            location="@500",
+            spin=Pole(lon=0.0, lat=90.0),
+        )
+
+        assert len(result) == 2
+        np.testing.assert_allclose(result["subsol_lat"], [0.0, 0.0], atol=1e-12)
+
+    def test_invert_changes_vectors_but_not_subpoints(self, monkeypatch):
+        from skyloc.geometry import Pole, calc_subpoints
+        from skyloc.jplhorizons import horizons_vector
+
+        self._install_fake_horizons(monkeypatch)
+        pole = Pole(lon=0.0, lat=90.0)
+        normal = horizons_vector(
+            epochs=[2460000.5, 2460001.5],
+            obsid="target",
+            location="@500",
+            spin=pole,
+        )
+        inverted = horizons_vector(
+            epochs=[2460000.5, 2460001.5],
+            obsid="target",
+            location="@500",
+            spin=pole,
+            invert=True,
+        )
+
+        np.testing.assert_allclose(inverted["x"], -normal["x"])
+        np.testing.assert_allclose(inverted["y"], -normal["y"])
+        for column in ("subsol_lat", "subobs_lat"):
+            np.testing.assert_allclose(inverted[column], normal[column])
+
+        expected = calc_subpoints(
+            object_to_sun=np.array([[-2.0, 0.0, 0.0], [0.0, -2.0, 0.0]]),
+            object_to_observer=np.array([[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]]),
+            body=pole,
+        )
+        np.testing.assert_allclose(inverted["subsol_lat"], expected["subsol_lat"])
+
+    def test_body_reference_plane_rejected_before_query(self, monkeypatch):
+        from skyloc.geometry import Pole
+        from skyloc.jplhorizons import horizons_vector
+
+        class ShouldNotConstruct:
+            def __init__(self, **kwargs):
+                raise AssertionError("Horizons must not be constructed")
+
+        import astroquery.jplhorizons as horizons_module
+
+        monkeypatch.setattr(horizons_module, "Horizons", ShouldNotConstruct)
+
+        with pytest.raises(ValueError, match='refplane="body"'):
+            horizons_vector(
+                epochs=[2460000.5],
+                obsid="target",
+                location="@500",
+                refplane="body",
+                spin=Pole(lon=0.0, lat=90.0),
+            )
+
+
 @pytest.mark.network
 @pytest.mark.slow
 @pytest.mark.parametrize("target_key", TARGET_KEYS)
@@ -294,6 +603,51 @@ class TestHorizonsVec2KeteState:
 
 class TestHorizonsQuick:
     """Test horizons_quick utility function."""
+
+    def test_uses_astroquery_default_quantities(self, monkeypatch):
+        """Initial and ambiguity-retry queries should use backend defaults."""
+        import astroquery.jplhorizons as horizons_module
+
+        class FakeHorizons:
+            def __init__(self, *, id, location, epochs):
+                self.id = id
+                self.epochs = epochs
+
+            def ephemerides(self, *, extra_precision, **kwargs):
+                if "quantities" in kwargs:
+                    raise ValueError("unsupported Horizons quantity")
+                if self.id == "3I":
+                    raise ValueError(
+                        "Ambiguous target name; provide unique id:\n"
+                        "90000001 2025 first\n"
+                        "90000002 2026 second"
+                    )
+                if self.id != "90000002":
+                    raise AssertionError(f"unexpected resolved ID: {self.id}")
+                return Table(
+                    {
+                        "datetime_jd": self.epochs,
+                        "RA": [1.0],
+                        "DEC": [2.0],
+                        "alpha_true": [3.0],
+                        "RA_rate": [60.0],
+                        "DEC_rate": [-60.0],
+                        "r": [1.5],
+                        "delta": [2.5],
+                    }
+                )
+
+        monkeypatch.setattr(horizons_module, "Horizons", FakeHorizons)
+
+        _, eph = horizons_quick(
+            "3I",
+            [2461290.5],
+            location="500@10",
+            auto_choose_recordnum=True,
+        )
+
+        assert eph.loc[0, "ra"] == 1.0
+        assert eph.loc[0, "racosdec_rate"] == 1.0
 
     def test_horizons_sun_target_pa_maps_to_sun_target_pa(self):
         """Horizons sunTargetPA maps directly to skyloc's sun_target_pa column."""
@@ -415,7 +769,9 @@ def test_horizons_ephem_matches_hardcoded_reference(target_key):
             if col in HORIZONS_ANGLE_COLS:
                 assert _angle_delta_deg(got, expected) <= QUERY_ANGLE_ATOL_DEG, msg
             elif col in HORIZONS_DISTANCE_COLS:
-                assert np.isclose(got, expected, atol=QUERY_DIST_ATOL_AU, rtol=1e-10), msg
+                assert np.isclose(got, expected, atol=QUERY_DIST_ATOL_AU, rtol=1e-10), (
+                    msg
+                )
             elif col in HORIZONS_RATE_COLS:
                 assert abs(got - expected) <= QUERY_SKYMOT_ATOL_DEG, msg
             elif col in HORIZONS_PA_COLS:

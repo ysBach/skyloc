@@ -368,6 +368,30 @@ class TestAllWorld2PixInfOV:
 class TestCompactEphemParqCols:
     """Tests for compact_ephem_parq_cols function."""
 
+    def test_elongation_compacts_and_preserves_leading_flag(self):
+        """Unsigned elongation compacts while its boolean flag remains boolean."""
+        from skyloc.ioutils.ephemeris import (
+            EPH_DTYPES_BASE,
+            compact_ephem_parq_cols,
+            parse_compact_ephem,
+        )
+
+        values = np.array([0.0, 45.125, 180.0, np.nan])
+        elong_lead = np.array([True, False, False, False])
+        eph = pd.DataFrame({"elong": values, "elong_lead": elong_lead})
+
+        compacted = compact_ephem_parq_cols(eph, EPH_DTYPES_BASE)
+        restored = parse_compact_ephem(compacted, dtypes=EPH_DTYPES_BASE)
+
+        assert "elong*360" in compacted.columns
+        assert compacted["elong*360"].dtype == np.dtype("uint16")
+        np.testing.assert_allclose(
+            restored["elong"].iloc[:3], values[:3], atol=1 / 360
+        )
+        assert compacted["elong*360"].iloc[3] == 65535
+        np.testing.assert_array_equal(compacted["elong_lead"], elong_lead)
+        assert restored["elong_lead"].dtype == np.bool_
+
     def test_basic_factor_scaling(self):
         """Test that columns are scaled by factor correctly."""
         from skyloc.ioutils.ephemeris import compact_ephem_parq_cols, EPH_DTYPES_BASE

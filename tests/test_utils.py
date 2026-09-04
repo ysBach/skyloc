@@ -4,24 +4,35 @@ Expected values computed from known constants and formulas.
 """
 
 import numpy as np
-import pytest
+
+from skyloc import consts
 from skyloc.utils import (
+    as_iter,
     au2km,
+    aupd2kmps,
+    infov2d,
     km2au,
     kmps2aupd,
-    aupd2kmps,
+    listmask,
     tdb2utc,
     utc2tdb,
-    listmask,
-    as_iter,
     zip_iters,
-    infov2d,
-    all_world2pix_infov,
 )
-
 
 # IAU 2012 astronomical unit
 AU_KM = 149597870.700  # km
+
+
+def test_shared_constants_preserve_sources_and_unit_relationships():
+    """Shared constants retain their published values and unit relations."""
+    assert consts.AU_M_IAU2012 == 149_597_870_700.0
+    assert consts.AU_KM_IAU2012 == consts.AU_M_IAU2012 / 1_000.0
+    assert consts.AU_M_SPICE == 149_597_870_691.0
+    assert consts.AU_KM_SPICE == consts.AU_M_SPICE / 1_000.0
+    assert consts.S_PER_DAY == 86_400.0
+    assert consts.C_MPS == 299_792_458.0
+    assert consts.L_SUN_NOMINAL_W_IAU2015 == 3.828e26
+    assert consts.GM_SUN_DE440 == 1.32712440041e20
 
 
 class TestUnitConversions:
