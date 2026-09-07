@@ -8,12 +8,13 @@ direct use with the ctypes-based SPICE wrappers in :mod:`.fastfunc`.
 import ctypes
 
 import numpy as np
-import spiceypy as sp
 from astropy.time import Time
 
+J2000_TDB = Time(2451545.0, format="jd", scale="tdb")
 
-def times2et(times, return_c=False, **kwargs):
-    """Convert time to ET (in SPICE format).
+
+def times2et(times, return_c: bool = False, **kwargs):
+    """Convert time to ET (seconds past J2000 TDB).
 
     Parameters
     ----------
@@ -32,15 +33,24 @@ def times2et(times, return_c=False, **kwargs):
         Time object.
 
     ets : list
-        List of ET (which means TDB in SPICE) values.
+        List of ET values (seconds past J2000 TDB, as used by SPICE).
 
     ets_c : list
         List of ET values as ``ctypes.c_double``.
         Returned only if `return_c` is `True`.
+
+    Notes
+    -----
+    Time-scale conversion uses Astropy/ERFA and does not require a loaded
+    SPICE leap-seconds kernel. Its UTC-to-TDB model can differ from SPICE's
+    model by tens of microseconds. TDB inputs retain their time scale and
+    sub-millisecond precision.
     """
     times = Time(np.atleast_1d(times), **kwargs)
-    # Vectorize using list comprehension (faster than append in loop)
-    ets = [sp.str2et(_t) for _t in times.iso]
+
+    # Two-part time subtraction preserves precision without formatting or
+    # subtracting large Julian dates as ordinary floats.
+    ets = np.asarray((times.tdb - J2000_TDB).to_value("sec"), dtype=float).tolist()
     if return_c:
         ets_c = [ctypes.c_double(_et) for _et in ets]
         return times, ets, ets_c

@@ -13,7 +13,6 @@ import spiceypy as sp
 
 from .typeutil import empty_double_vector, str2char_p
 
-
 __all__ = ["spkgps", "spkcvo"]
 
 
@@ -46,6 +45,7 @@ def spkgps(ref: str, obs: int, dummy_lt: bool = True):
         def spkgps_boosted(targ, et):
             _ptarg = empty_double_vector(3)
             sp.libspice.spkgps_c(targ, et, ref, obs, _ptarg, ctypes.byref(_lt))
+            sp.check_for_spice_error(None)
             return np.frombuffer(_ptarg, dtype=np.float64).copy()
 
     else:
@@ -54,6 +54,7 @@ def spkgps(ref: str, obs: int, dummy_lt: bool = True):
             _lt = ctypes.c_double()
             _ptarg = empty_double_vector(3)
             sp.libspice.spkgps_c(targ, et, ref, obs, _ptarg, ctypes.byref(_lt))
+            sp.check_for_spice_error(None)
             return np.frombuffer(_ptarg, dtype=np.float64).copy(), _lt.value
 
     return spkgps_boosted
@@ -121,6 +122,7 @@ def spkcvo(
                 state,
                 _lt,
             )
+            sp.check_for_spice_error(None)
             return np.frombuffer(state).copy()
 
     else:
@@ -141,6 +143,7 @@ def spkcvo(
                 state,
                 ctypes.byref(_lt),
             )
+            sp.check_for_spice_error(None)
             return np.frombuffer(state).copy(), _lt.value
 
     return spkcvo_boosted
