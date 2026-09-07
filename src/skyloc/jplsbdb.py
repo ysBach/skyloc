@@ -1,13 +1,15 @@
 # SBDB orbital information DB batch query class
 
+import logging
+from copy import deepcopy
 from functools import lru_cache
 from warnings import warn
-import logging
-import requests
-import pandas as pd
-import numpy as np
 
-from .configs import SBDB_FIELDS, SBDB_ALLOWED_SBCLASS, IMPACTED, KETE_SBDB2KETECOLS
+import numpy as np
+import pandas as pd
+import requests
+
+from .configs import IMPACTED, KETE_SBDB2KETECOLS, SBDB_ALLOWED_SBCLASS, SBDB_FIELDS
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +19,7 @@ __all__ = [
     "cols2bools_sbdb",
     "sanitize_sbdb",
 ]
+
 
 @lru_cache()
 def _query_cached(base_url, params_tuple):
@@ -84,8 +87,7 @@ class SBDBQuery:
     limit : int, optional
         Limit data to the first `limit` results (where `limit` is the specified
         number and must be an integer value greater than zero). Default is
-        `100`, so if you want all results, set `limit` to
-        `None`.
+        `None`, which returns all matching results.
 
     limit_from : int, optional
         Limit data starting from the specified record (where zero is the first
@@ -163,12 +165,14 @@ class SBDBQuery:
 
         if infomode:
             # Use info mode, ignore any other things
-            if info not in ["count", "field", "all"]:
-                raise ValueError("`info` must be 'count', 'field', or 'all'")
-            if sb_defs not in ["class", "field", "all"]:
-                raise ValueError("`sb_defs` must be 'class', 'field', or 'all'")
-            params["info"] = info
-            params["sb-defs"] = sb_defs
+            if info is not None:
+                if info not in ["count", "field", "all"]:
+                    raise ValueError("`info` must be 'count', 'field', or 'all'")
+                params["info"] = info
+            if sb_defs is not None:
+                if sb_defs not in ["class", "field", "all"]:
+                    raise ValueError("`sb_defs` must be 'class', 'field', or 'all'")
+                params["sb-defs"] = sb_defs
 
         else:
             try:
@@ -206,12 +210,23 @@ class SBDBQuery:
             # Validate and assign
             for key, (val, typ_or_validator) in param_specs.items():
                 if val is not None:
-                    if callable(typ_or_validator):
+                    if isinstance(typ_or_validator, type):
+                        if not isinstance(val, typ_or_validator) or (
+                            typ_or_validator is int and isinstance(val, bool)
+                        ):
+                            raise TypeError(f"`{key}` must be {typ_or_validator.__name__}")
+                    else:
                         if not typ_or_validator(val):
                             raise ValueError(f"`{key}` has invalid value: {val}")
-                    elif not isinstance(val, typ_or_validator):
-                        raise TypeError(f"`{key}` must be {typ_or_validator.__name__}")
                     params[key] = int(val) if isinstance(val, bool) else val
+
+            if limit is not None and limit <= 0:
+                raise ValueError("`limit` must be greater than zero")
+            if limit_from is not None:
+                if limit_from < 0:
+                    raise ValueError("`limit_from` must be nonnegative")
+                if limit is None:
+                    raise ValueError("`limit_from` requires `limit`")
 
             if sb_class is not None:
                 if isinstance(sb_class, str):
@@ -283,6 +298,13 @@ class SBDBQuery:
             If `True`, convert column names to KETE style (e.g., ``"e"`` to
             ``"ecc"``). see `KETE_SBDB2KETECOLS` in `skyloc.configs`.
 
+        Returns
+        -------
+        pandas.DataFrame or dict
+            Processed orbit table for normal queries. Information queries
+            using `info` or `sb_defs` return a copy of the API response
+            dictionary, without orbit-table processing.
+
         Notes
         -----
         `XXX2bools` are for columns, `drop_XXX` are for rows.
@@ -297,10 +319,11 @@ class SBDBQuery:
         if (ver := data["signature"]["version"]) != "1.0":
             warn(f"Only ver 1.0 is guaranteed but got {ver}")
 
+        if "info" in self._params or "sb-defs" in self._params:
+            return deepcopy(data)
+
         self.orb = pd.DataFrame(data["data"], columns=data["fields"])
-        logger.info(
-            "Received %d objects (%d fields)", len(self.orb), len(data["fields"])
-        )
+        logger.info("Received %d objects (%d fields)", len(self.orb), len(data["fields"]))
         self.orb = cols2bools_sbdb(
             self.orb,
             kind2bools=kind2bools,
@@ -316,6 +339,8 @@ class SBDBQuery:
         failed_cols = []
         # For safety, convert all columns to the type in SBDB_FIELDS
         for c in self.orb.columns:
+            if pd.api.types.is_bool_dtype(self.orb[c]):
+                continue
             try:
                 self.orb[c] = self.orb[c].astype(SBDB_FIELDS["*"][c])
             except KeyError:
@@ -334,9 +359,7 @@ class SBDBQuery:
         return self.orb
 
 
-def cols2bools_sbdb(
-    orb, kind2bools=True, neo2bool=True, pha2bool=True, twobody2bool=True
-):
+def cols2bools_sbdb(orb, kind2bools=True, neo2bool=True, pha2bool=True, twobody2bool=True):
     """Convert some columns to boolean columns in-place.
 
     Parameters
@@ -454,6 +477,7 @@ def sanitize_sbdb(orb, drop_unreliable=True, drop_impacted=True):
                 | two_body_mask
             )
             if logger.isEnabledFor(logging.DEBUG):
+
                 def _count_true(arr):
                     return int(np.asarray(pd.Series(arr).fillna(False), dtype=bool).sum())
 
