@@ -1,0 +1,67 @@
+{
+  "dataset": "TSIS-1 Hybrid Solar Reference Spectrum (HSRS)",
+  "product": "tsis1_hsrs_p1nm",
+  "provider": "LASP, University of Colorado Boulder; LISIRD/LaTiS",
+  "download_url": "https://lasp.colorado.edu/lisird/latis/dap/tsis1_hsrs_p1nm.csv",
+  "landing_page": "https://lasp.colorado.edu/lisird/data/tsis1_hsrs_p1nm/",
+  "downloaded_on": "2026-09-07",
+  "upstream_version_field": null,
+  "version_note": "The CSV has no version field. Version 2 (2023) is the latest published HSRS revision verified at download time; the snapshot is identified by date and checksum.",
+  "reference_doi": "10.25980/ta3f-7h90",
+  "publication_dois": [
+    "10.1029/2020GL091709",
+    "10.1029/2022EA002637"
+  ],
+  "upstream_csv_sha256": "3dea8b6cf3969b2f1021e23555d0c9a35772df2a0e9795c44d4c85877a41b2a7",
+  "packaged_file": "tsis1_hsrs_p1nm.parquet",
+  "packaged_sha256": "7f7a50795d673dbb57196ab0d15d1d9d6bbafa72c752e62be1c8bd6ebef0e223",
+  "upstream_bytes": 5397633,
+  "packaged_bytes": 943195,
+  "rows": 101120,
+  "wavelength_range_nm": [
+    202.0,
+    2729.975
+  ],
+  "sampling_interval_nm": 0.025,
+  "spectral_resolution_nm": 0.1,
+  "reference_distance_au": 1.0,
+  "columns": [
+    "wavelength (nm)",
+    "irradiance (W/m^2/nm)",
+    "uncertainty (W/m^2/nm)",
+    "bandwidth (nm)"
+  ],
+  "transformation": "Parse every upstream numeric column as float64, rename columns, and embed original physical units and source metadata with Astropy. Write Parquet with lossless Zstandard compression and byte-stream-split encoding. No resampling, rescaling, normalization, or float32 conversion. CSV text formatting is not preserved.",
+  "converted_on": "2026-09-08",
+  "parquet_columns": [
+    "wl",
+    "flam",
+    "uncertainty",
+    "bandwidth"
+  ],
+  "parquet_units": [
+    "nm",
+    "W / (nm m2)",
+    "W / (nm m2)",
+    "nm"
+  ],
+  "table_metadata": {
+    "source": "tsis1_hsrs_p1nm",
+    "reference_distance_au": 1.0,
+    "spectral_resolution_nm": 0.1,
+    "sampling_interval_nm": 0.025,
+    "snapshot_date": "2026-09-07",
+    "reference_doi": "10.25980/ta3f-7h90"
+  },
+  "numeric_sha256": "ab4aa2b326f8096627f6f7a2224b2be9da5cbc1a14e81ddd071d0dc5739a77b3",
+  "numeric_checksum_encoding": "All columns in parquet_columns order, as a C-order little-endian float64 matrix.",
+  "storage": {
+    "format": "parquet",
+    "compression": "zstd",
+    "use_dictionary": false,
+    "use_byte_stream_split": true,
+    "dtype": "float64",
+    "pyarrow_version": "23.0.0"
+  },
+  "reader_documentation": "README.md#loading-and-interpolation"
+}

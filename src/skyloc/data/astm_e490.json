@@ -1,0 +1,67 @@
+{
+  "dataset": "ASTM E490-00 extraterrestrial solar spectral irradiance",
+  "product": "astm_e490",
+  "provider": "National Laboratory of the Rockies (NLR)",
+  "download_url": null,
+  "downloaded_on": null,
+  "upstream_version_field": null,
+  "version_note": "The official NLR source page identifies ASTM E490-00 (2000). The original repository CSV has no embedded version or download date.",
+  "original_repository_path": "src/skyloc/data/astm_e490.csv",
+  "converted_on": "2026-09-08",
+  "upstream_csv_sha256": "1c2acd7d3bc431ce1735de1fcf4b9eb4b96d7d8ff007e6d1036a95181a061626",
+  "packaged_file": "astm_e490.parquet",
+  "packaged_sha256": "757d088b758a5d15339d2c8ffc00c2a8e2bcd6be402176fa983fcd129abb4b32",
+  "upstream_bytes": 21635,
+  "packaged_bytes": 12725,
+  "rows": 1697,
+  "wavelength_range_nm": [
+    119.5,
+    1000000.0
+  ],
+  "reference_distance_au": 1.0,
+  "columns": [
+    "wl",
+    "flam"
+  ],
+  "parquet_columns": [
+    "wl",
+    "flam"
+  ],
+  "parquet_units": [
+    "um",
+    "W / (um m2)"
+  ],
+  "table_metadata": {
+    "air_mass": 0.0,
+    "reference_distance_au": 1.0,
+    "solar_constant_w_m2": 1366.1,
+    "source": "astm_e490",
+    "source_metadata_checked_on": "2026-09-08",
+    "source_url": "https://www.nlr.gov/grid/solar-resource/spectra-astm-e490",
+    "standard": "ASTM E490-00",
+    "standard_year": 2000
+  },
+  "numeric_sha256": "f58cfdf556f4075b660ecf9672d6e6d2881bdf0c34be4d7b29bbc432ac4446b0",
+  "numeric_checksum_encoding": "All columns in parquet_columns order, as a C-order little-endian float64 matrix.",
+  "storage": {
+    "format": "parquet",
+    "compression": "zstd",
+    "use_dictionary": false,
+    "use_byte_stream_split": true,
+    "dtype": "float64",
+    "pyarrow_version": "23.0.0"
+  },
+  "transformation": "Parse every upstream numeric column as float64, rename columns, and embed original physical units and source metadata with Astropy. Write Parquet with lossless Zstandard compression and byte-stream-split encoding. No resampling, rescaling, normalization, or float32 conversion. CSV text formatting is not preserved.",
+  "creator": "ASTM",
+  "landing_page": "https://www.nlr.gov/grid/solar-resource/spectra-astm-e490",
+  "standard": "ASTM E490-00",
+  "standard_year": 2000,
+  "source_url": "https://www.nlr.gov/grid/solar-resource/spectra-astm-e490",
+  "air_mass": 0.0,
+  "solar_constant_w_m2": 1366.1,
+  "source_metadata_checked_on": "2026-09-08",
+  "source_identification_note": "The source page was supplied by the maintainer and its description was checked. The published wavelength range and normalization are consistent with the bundled table. A row-by-row comparison with the current hosted NLR data file has not been performed.",
+  "upstream_csv_note": "The upstream_csv_sha256 and upstream_bytes fields identify the original repository CSV, not a newly retrieved NLR data file. Its original download date and exact download URL are unknown; landing_page and source_url identify the official reference page.",
+  "data_disclaimer_url": "https://www.nlr.gov/disclaimer",
+  "reader_documentation": "README.md#loading-and-interpolation"
+}

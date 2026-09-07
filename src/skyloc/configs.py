@@ -1,17 +1,13 @@
 # Configuration file for SSOLoc
 
-from pathlib import Path
-import pandas as pd
-from astropy.table import QTable
-from astropy import units as u
-import numpy as np
 from io import StringIO
+from pathlib import Path
 
+import numpy as np
+import pandas as pd
 
 __all__ = [
     "PKG_PATH",
-    "SOLSPECT",
-    "solspect_wlcut",
     "MINIMUM_ORB_COLS",
     "HORIZONS_DEPOCHS",
     "KETE_SBDB_MINIMUM_FIELDS",
@@ -22,85 +18,6 @@ __all__ = [
 ]
 
 PKG_PATH = Path(__file__).parent
-
-# **************************************************************************************** #
-#                                      Solar Spectrum                                      #
-# **************************************************************************************** #
-SOLSPECT = QTable.read(
-    PKG_PATH / "data" / "astm_e490.csv",
-    names=["wl", "flam"],
-    units=(u.um, u.W / u.m**2 / u.um),
-)
-
-
-def update_solspects():
-    """
-    Update the SOLSPECT table to include additional columns.
-    """
-    global SOLSPECT
-    flam = SOLSPECT["flam"].value
-    wl = SOLSPECT["wl"].value
-    fnu = 3.33564095e5 * flam * (wl * wl)  # Convert to fnu in MJy
-    abmag = -2.5 * np.log10(fnu / 0.003631)  # Convert to AB magnitude
-    SOLSPECT["fnu"] = fnu * u.MJy
-    SOLSPECT["ABmag"] = abmag * u.mag
-
-
-# Update the default SOLSPECT table with fnu and ABmag columns
-update_solspects()
-
-
-def solspect_wlcut(
-    wl_min=0.6, wl_max=5.2, wl_knots=None, add_fnu_ab=True, update_global=True
-):
-    """Cut the SOLSPECT table to the specified wavelength range.
-
-    Parameters
-    ----------
-    wl_min, wl_max : float
-        Minimum and maximum wavelength in micrometers (um).
-
-    wl_knots : array-like, optional
-        If provided, the SOLSPECT table will be linearly interpolated to these
-        wavelength knots. Must be in um.
-
-    add_fnu_ab : bool, optional
-        If `True`, add the `fnu` and `ABmag` columns to the SOLSPECT table
-        after the `wl_knots` interpolation. Ignored if `wl_knots` is `None`.
-        Default is `True`.
-
-    update_global : bool, optional
-        If `True`, update the global SOLSPECT variable. Default is `True`.
-
-    Notes
-    -----
-    Units are:
-
-      * Wavelength (`wl`): micrometers (um)
-      * Spectral flux density (`flam`): W / m^2 / um
-      * Spectral flux density (`fnu`): MJy
-    """
-    if update_global:
-        global SOLSPECT
-    _wl = SOLSPECT["wl"].value
-    # update the global SOLSPECT variable
-    SOLSPECT = SOLSPECT[(wl_min <= _wl) & (_wl <= wl_max)]
-
-    if wl_knots is not None:
-        _wl = SOLSPECT["wl"].value
-        SOLSPECT = QTable(
-            [
-                wl_knots,
-                np.interp(wl_knots, _wl, SOLSPECT["flam"].value),
-            ],
-            names=["wl", "flam"],
-            units=(u.um, u.W / u.m**2 / u.um),
-        )
-        if add_fnu_ab:
-            update_solspects()
-
-    return SOLSPECT
-
 
 # I think at least these are required for kete and skyloc
 MINIMUM_ORB_COLS = [
