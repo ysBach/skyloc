@@ -8,56 +8,9 @@ for domain-specific decompression and filtering.
 import sys
 
 import click
+from pqfilt import parse_expression
 
 from ..ioutils.ephemeris import filter_ephem
-from pqfilt import parse_expression, FilterExpr, AndExpr, OrExpr
-
-
-def _ast_to_filter_kwargs(node):
-    """Convert a parsed pqfilt AST to filter_ephem **kwargs.
-
-    Only flat AND of FilterExpr nodes can be converted to kwargs.
-    For complex OR expressions, raises an error directing the user
-    to use the Python API.
-
-    Parameters
-    ----------
-    node : FilterExpr, AndExpr, or OrExpr
-        Parsed expression from pqfilt.
-
-    Returns
-    -------
-    dict
-        Keyword arguments for ``filter_ephem()``.
-
-    Raises
-    ------
-    ValueError
-        If the expression contains OR logic (not supported by filter_ephem kwargs).
-    """
-    if isinstance(node, FilterExpr):
-        return {node.col: (node.op, node.val)}
-
-    if isinstance(node, AndExpr):
-        kwargs = {}
-        for child in node.children:
-            if isinstance(child, FilterExpr):
-                kwargs[child.col] = (child.op, child.val)
-            else:
-                raise ValueError(
-                    "filter-ephem CLI only supports AND-combined simple filters. "
-                    "For OR logic, use the Python API: "
-                    "filter_ephem(files, ...) with pqfilt expressions."
-                )
-        return kwargs
-
-    if isinstance(node, OrExpr):
-        raise ValueError(
-            "filter-ephem CLI does not support OR expressions. "
-            "For OR logic, use the Python API."
-        )
-
-    raise TypeError(f"Unexpected node type: {type(node)}")
 
 
 @click.command(name="filter-ephem")
@@ -69,11 +22,14 @@ def _ast_to_filter_kwargs(node):
     multiple=True,
     help=(
         'Filter expression, e.g. "vmag < 20", "desig in 1,2,3". '
-        "Multiple -f flags are AND-ed together."
+        "Supports &, |, ~, and parentheses. Multiple -f flags are AND-ed together."
     ),
 )
 @click.option(
-    "-o", "--output", required=True, type=click.Path(),
+    "-o",
+    "--output",
+    required=True,
+    type=click.Path(),
     help="Output file path (.parquet or .csv)",
 )
 @click.option("--overwrite", is_flag=True, help="Overwrite output file if it exists")
@@ -93,7 +49,8 @@ def filter_ephem_cli(files, filter_exprs, output, overwrite, columns, per_file):
     Examples::
 
         filter-ephem data/*.parquet -f "vmag < 20" -o filtered.parquet
-        filter-ephem data/*.parquet -f "vmag < 20" -f "dec > 30" -o out.parquet
+        filter-ephem data/*.parquet -f "vmag > 10" -f "vmag < 20" -o out.parquet
+        filter-ephem data/*.parquet -f "vmag < 10 | alpha > 100" -o out.parquet
         filter-ephem data/*.parquet -f "desig in 1,2,3" -o filtered.parquet
         filter-ephem data/*.parquet -f "vmag < 20" --columns desig,ra,dec,vmag -o out.parquet
     """
@@ -104,7 +61,7 @@ def filter_ephem_cli(files, filter_exprs, output, overwrite, columns, per_file):
     filelist = files[0] if len(files) == 1 else list(files)
 
     # Parse and combine filter expressions (AND)
-    filter_kwargs = {}
+    filters = None
     if filter_exprs:
         if len(filter_exprs) == 1:
             combined = filter_exprs[0]
@@ -112,8 +69,7 @@ def filter_ephem_cli(files, filter_exprs, output, overwrite, columns, per_file):
             combined = " & ".join(f"({expr})" for expr in filter_exprs)
 
         try:
-            ast = parse_expression(combined)
-            filter_kwargs = _ast_to_filter_kwargs(ast)
+            filters = parse_expression(combined)
         except ValueError as e:
             click.echo(f"Filter error: {e}", err=True)
             sys.exit(1)
@@ -125,7 +81,7 @@ def filter_ephem_cli(files, filter_exprs, output, overwrite, columns, per_file):
             output=output,
             overwrite=overwrite,
             columns=columns_list,
-            **filter_kwargs,
+            filters=filters,
         )
 
         click.echo(f"Filtered {len(result)} rows -> {output}", err=True)

@@ -64,9 +64,17 @@ Filter compacted ephemeris Parquet files using ``pqfilt`` expression syntax.
    # Filter by magnitude
    filter-ephem data/*.parquet -f "vmag < 20" -o filtered.parquet
 
-   # Multiple AND-ed filters
+   # Both bounds on the same column (multiple flags are AND-ed)
    filter-ephem data/*.parquet \
-       -f "vmag < 20" -f "dec > 30" -o out.parquet
+       -f "vmag > 10" -f "vmag < 20" -o out.parquet
+
+   # Parentheses, OR, and NOT use PQfilt syntax
+   filter-ephem data/*.parquet \
+       -f "(vmag > 10 & vmag < 20) | ~(alpha <= 100)" -o out.parquet
+
+   # Decode HEALPix coordinates before filtering on declination
+   filter-ephem data/*.parquet --no-per-file \
+       -f "vmag < 20 & dec > 30" -o out.parquet
 
    # Select specific columns
    filter-ephem data/*.parquet \
@@ -77,6 +85,10 @@ Options
 
 ``-f / --filter EXPR``
    Filter expression (repeatable; multiple are AND-combined).
+   Supports repeated columns, ``&``, ``|``, ``~``, parentheses, membership,
+   and ``is null`` / ``is not null`` through PQfilt's parser.
+   Values use original units: ``alpha > 100`` means degrees, even when
+   ``alpha`` is stored as a scaled integer.
 
 ``-o / --output PATH``
    Output file path (required).
@@ -89,6 +101,30 @@ Options
 
 ``--per-file / --no-per-file``
    Filter each file separately (default) or load all first.
+   Coordinate filters (such as ``dec > 30``) require ``--no-per-file``
+   because the compact files store coordinates as HEALPix indices.
+
+The Python APIs accept the same expression syntax::
+
+   filter_ephem(files, filters="vmag > 10 & vmag < 20")
+   load_compact_parq_ephem(path, filters="vmag < 10 | alpha > 100")
+
+Parsed PQfilt expression objects, tuple lists, and OR groups of tuple lists
+are also accepted. Existing keyword filters remain supported and combine
+with ``filters=`` using AND.
+
+Skyloc adapts PQfilt expressions for compact column names, scaling, and
+missing-value encoding. Nulls, NaNs, and compact integer sentinels do not
+satisfy comparisons, including negated comparisons. Use ``vmag is null``
+to select missing values. A row with missing ``vmag`` can still match
+``vmag < 10 | alpha > 100`` through the ``alpha`` branch. These logical
+missing-value rules are specific to Skyloc's ephemeris adapter.
+
+For exact comparisons at quantization boundaries, use ``--no-per-file`` to
+compare decoded values. The existing pushdown path scales thresholds, which
+can round differently: a stored integer ``-99`` with factor ``360`` decodes
+to ``-0.275``, but multiplying that float by ``360`` gives
+``-99.00000000000001``. Equality may therefore miss the row in per-file mode.
 
 ephem2plotly
 ------------

@@ -580,6 +580,43 @@ class TestLoadCompactParqEphem:
         assert len(loaded) == 2
         assert all(loaded["alpha"] > 100 - 1)  # Allow small precision error
 
+    def test_filter_membership_scales_each_value_and_excludes_nans(self, tmp_path):
+        """Membership filters use logical values and never select sentinels."""
+        from skyloc.ioutils.ephemeris import (
+            EPH_DTYPES_BASE,
+            compact_ephem_parq_cols,
+            load_compact_parq_ephem,
+        )
+
+        original = pd.DataFrame({"alpha": [10.0, 20.0, 30.0, np.nan]})
+        fpath = tmp_path / "test_filter_membership.parquet"
+        compact_ephem_parq_cols(original, EPH_DTYPES_BASE).to_parquet(fpath)
+
+        loaded = load_compact_parq_ephem(
+            fpath, EPH_DTYPES_BASE, filters=[("alpha", "in", [10.0, 20.0])]
+        )
+
+        np.testing.assert_allclose(loaded["alpha"].to_numpy(), [10.0, 20.0])
+
+    def test_filter_excludes_factored_nan_sentinel(self, tmp_path):
+        """Range and inequality filters do not treat a sentinel as a value."""
+        from skyloc.ioutils.ephemeris import (
+            EPH_DTYPES_BASE,
+            compact_ephem_parq_cols,
+            load_compact_parq_ephem,
+        )
+
+        original = pd.DataFrame({"alpha": [50.0, 120.0, np.nan]})
+        fpath = tmp_path / "test_filter_sentinel.parquet"
+        compact_ephem_parq_cols(original, EPH_DTYPES_BASE).to_parquet(fpath)
+
+        for operator in (">", "!="):
+            value = 100.0 if operator == ">" else 50.0
+            loaded = load_compact_parq_ephem(
+                fpath, EPH_DTYPES_BASE, filters=[("alpha", operator, value)]
+            )
+            np.testing.assert_allclose(loaded["alpha"].to_numpy(), [120.0])
+
     def test_filter_dnf_format(self, tmp_path):
         """Test DNF format filters (OR between groups)."""
         from skyloc.ioutils.ephemeris import (
@@ -649,6 +686,38 @@ class TestLoadCompactParqEphem:
 
         with pytest.raises(ValueError, match="Filtering on coordinate column"):
             load_compact_parq_ephem(fpath, EPH_DTYPES_BASE, filters=[("ra", ">", 100)])
+
+
+class TestFilterEphem:
+    """Tests for keyword-filter normalisation in filter_ephem."""
+
+    def test_two_item_tuple_is_membership_when_not_an_operator(self, tmp_path):
+        """A two-item value tuple remains valid membership syntax."""
+        from skyloc.ioutils.ephemeris import (
+            compact_ephem_parq_cols,
+            filter_ephem,
+        )
+
+        fpath = tmp_path / "test_tuple_membership.parquet"
+        compact_ephem_parq_cols(pd.DataFrame({"desig": [1, 2, 3]})).to_parquet(fpath)
+
+        loaded = filter_ephem(fpath, desig=(1, 2))
+
+        assert loaded["desig"].tolist() == [1, 2]
+
+    @pytest.mark.parametrize("filter_per_file", [True, False])
+    def test_missing_values_never_satisfy_filters(self, tmp_path, filter_per_file):
+        """Both filtering paths use Arrow's null-comparison semantics."""
+        from skyloc.ioutils.ephemeris import compact_ephem_parq_cols, filter_ephem
+
+        fpath = tmp_path / "test_filter_nulls.parquet"
+        compact_ephem_parq_cols(
+            pd.DataFrame({"alpha": [50.0, 120.0, np.nan]})
+        ).to_parquet(fpath)
+
+        loaded = filter_ephem(fpath, filter_per_file=filter_per_file, alpha=("!=", 50))
+
+        np.testing.assert_allclose(loaded["alpha"].to_numpy(), [120.0])
 
 
 class TestParseCompactEphem:

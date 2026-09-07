@@ -1,15 +1,16 @@
-from pathlib import Path
-from collections.abc import Iterable, Mapping
 import logging
 import time
+from collections.abc import Iterable, Mapping
+from pathlib import Path
 from warnings import warn
 
 import numpy as np
 import pandas as pd
+import pqfilt
 
-from .consts import S_PER_DAY
 from .configs import KETE_SBDB2KETECOLS, KETE_SBDB_MINIMUM_FIELDS
-from .jplsbdb import SBDBQuery, sanitize_sbdb, cols2bools_sbdb
+from .consts import S_PER_DAY
+from .jplsbdb import SBDBQuery, cols2bools_sbdb, sanitize_sbdb
 
 logger = logging.getLogger(__name__)
 
@@ -342,7 +343,9 @@ def query_orb_by_desig(
             parts.append(f"not found={missing}")
         if failed:
             parts.append(f"failed={[d for d, _ in failed]}")
-        raise ValueError("Failed to query all requested designations: " + "; ".join(parts))
+        raise ValueError(
+            "Failed to query all requested designations: " + "; ".join(parts)
+        )
 
     if not rows:
         return pd.DataFrame(columns=["desig"])
@@ -605,8 +608,10 @@ def _fetch_orb_sbdb(
         orb.to_parquet(str(output), engine=engine, compression=compression)
 
     # Finally, read and return the DataFrame for consistency
-    if isinstance(filters, str) or type(filters).__name__ in ("FilterExpr", "AndExpr", "OrExpr"):
-        import pqfilt
+    if isinstance(
+        filters,
+        (str, pqfilt.FilterExpr, pqfilt.AndExpr, pqfilt.OrExpr, pqfilt.NotExpr),
+    ):
         orb = pqfilt.read(str(output), filters=filters)
     else:
         # Backward compatible pyarrow filter list
