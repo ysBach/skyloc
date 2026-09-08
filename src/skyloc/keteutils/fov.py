@@ -5,13 +5,16 @@ persistence of ``kete.FOV`` objects, plus factory functions for creating
 rectangular, conical, and omnidirectional fields of view.
 """
 
+from __future__ import annotations
+
 from pathlib import Path
 
-from ._kete_import import kete, require_kete
 import numpy as np
+from numpy.typing import ArrayLike
 
-from .statevec import make_kete_state
+from ._kete_import import kete, require_kete
 from ._util import parse_frame
+from .statevec import make_kete_state
 
 __all__ = [
     "FOVCollection",
@@ -282,6 +285,35 @@ def make_fovlist(fovs, output=None, overwrite=False, sort=False):
     return fovlist, np.asarray(fovlist)
 
 
+def _fov_observer(
+    state_desig: str,
+    jd_tdb: float | kete.Time,
+    pos_au: ArrayLike | kete.Vector,
+    vel_aupd: ArrayLike | kete.Vector,
+    pos_frame: str | kete.Frames | None,
+    vel_frame: str | kete.Frames | None,
+    center_id: int,
+    fov_to_sun: bool,
+) -> kete.State:
+    """Create an observer with shared frame defaults and optional Sun centering."""
+    if pos_frame is None:
+        pos_frame = kete.Frames.Ecliptic
+    if vel_frame is None:
+        vel_frame = kete.Frames.Ecliptic
+    obssta = make_kete_state(
+        state_desig=state_desig,
+        jd_tdb=jd_tdb,
+        pos_au=pos_au,
+        vel_aupd=vel_aupd,
+        pos_frame=parse_frame(pos_frame),
+        vel_frame=parse_frame(vel_frame),
+        center_id=center_id,
+    )
+    if fov_to_sun:
+        obssta = obssta.change_center(10)
+    return obssta
+
+
 def make_rect_fov(
     state_desig,
     jd_tdb,
@@ -347,21 +379,16 @@ def make_rect_fov(
         The field of view.
     """
     require_kete()
-    if pos_frame is None:
-        pos_frame = kete.Frames.Ecliptic
-    if vel_frame is None:
-        vel_frame = kete.Frames.Ecliptic
-    obssta = make_kete_state(
+    obssta = _fov_observer(
         state_desig=state_desig,
         jd_tdb=jd_tdb,
         pos_au=pos_au,
         vel_aupd=vel_aupd,
-        pos_frame=parse_frame(pos_frame),
-        vel_frame=parse_frame(vel_frame),
+        pos_frame=pos_frame,
+        vel_frame=vel_frame,
         center_id=center_id,
+        fov_to_sun=fov_to_sun,
     )
-    if fov_to_sun:
-        obssta = obssta.change_center(10)
 
     fov = kete.RectangleFOV(
         pointing=kete.Vector.from_ra_dec(ra=center_ra_deg, dec=center_dec_deg),
@@ -434,21 +461,16 @@ def make_cone_fov(
         The field of view.
     """
     require_kete()
-    if pos_frame is None:
-        pos_frame = kete.Frames.Ecliptic
-    if vel_frame is None:
-        vel_frame = kete.Frames.Ecliptic
-    obssta = make_kete_state(
+    obssta = _fov_observer(
         state_desig=state_desig,
         jd_tdb=jd_tdb,
         pos_au=pos_au,
         vel_aupd=vel_aupd,
-        pos_frame=parse_frame(pos_frame),
-        vel_frame=parse_frame(vel_frame),
+        pos_frame=pos_frame,
+        vel_frame=vel_frame,
         center_id=center_id,
+        fov_to_sun=fov_to_sun,
     )
-    if fov_to_sun:
-        obssta = obssta.change_center(10)
 
     fov = kete.ConeFOV(
         pointing=kete.Vector.from_ra_dec(ra=center_ra_deg, dec=center_dec_deg),
@@ -508,21 +530,16 @@ def make_omni_fov(
         The field of view.
     """
     require_kete()
-    if pos_frame is None:
-        pos_frame = kete.Frames.Ecliptic
-    if vel_frame is None:
-        vel_frame = kete.Frames.Ecliptic
-    obssta = make_kete_state(
+    obssta = _fov_observer(
         state_desig=state_desig,
         jd_tdb=jd_tdb,
         pos_au=pos_au,
         vel_aupd=vel_aupd,
-        pos_frame=parse_frame(pos_frame),
-        vel_frame=parse_frame(vel_frame),
+        pos_frame=pos_frame,
+        vel_frame=vel_frame,
         center_id=center_id,
+        fov_to_sun=fov_to_sun,
     )
-    if fov_to_sun:
-        obssta = obssta.change_center(10)
 
     fov = kete.OmniDirectionalFOV(observer=obssta)
 
