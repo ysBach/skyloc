@@ -1,11 +1,12 @@
 """Tests for skyloc.core module - SSOLocator and related functions."""
 
+import kete
 import numpy as np
 import pandas as pd
 import pytest
-import kete
+
 import skyloc.core as core_mod
-from skyloc.core import SSOLocator, SpiceLocator, StarLocator
+from skyloc.core import Locator, SpiceLocator, SSOLocator, StarLocator
 from skyloc.keteutils import (
     KETE_ASTEROIDS_PHYSICS,
     KETE_PLANETS,
@@ -29,7 +30,6 @@ from tests.ephemeris_reference import (
     reference_state,
 )
 
-
 CORE_STRICT_EPHEM_TARGETS = (
     "earth",
     "4",
@@ -37,6 +37,28 @@ CORE_STRICT_EPHEM_TARGETS = (
     "433",
     "saturn_barycenter",
 )
+
+
+@pytest.mark.parametrize("source_kind", ["none", "list", "collection"])
+def test_locator_init_and_assignment_accept_same_fovs(
+    source_kind: str, sample_fovlist
+) -> None:
+    """Construction and assignment use the same collection ownership rules."""
+    fovs = {
+        "none": None,
+        "list": sample_fovlist,
+        "collection": FOVCollection(sample_fovlist),
+    }[source_kind]
+    initial = Locator(fovs)
+    assigned = Locator(None)
+    assigned.fovc = fovs
+
+    if fovs is None or isinstance(fovs, FOVCollection):
+        assert initial.fovc is fovs
+        assert assigned.fovc is fovs
+    else:
+        np.testing.assert_array_equal(initial.fovc.fov_jds, assigned.fovc.fov_jds)
+        np.testing.assert_array_equal(initial.fovc.fov_desigs, assigned.fovc.fov_desigs)
 
 
 def _state_from_reference(utc_iso, target_key, desig=None):

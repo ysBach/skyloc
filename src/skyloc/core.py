@@ -1,27 +1,28 @@
-from functools import cached_property
+import logging
 from collections.abc import Mapping
+from functools import cached_property
 from pathlib import Path
 from typing import Optional
-import logging
 
-from .keteutils._kete_import import kete
 import numpy as np
 import pandas as pd
 
 from .configs import MINIMUM_ORB_COLS
+from .ioutils.ephemeris import EPH_DTYPES_BASE, compact_ephem_parq_cols
+from .keteutils import (
+    KETE_ASTEROIDS_PHYSICS,
+    get_default_spice_targets,
+    map_spice_name_to_desig,
+)
+from .keteutils._kete_import import kete
 from .keteutils.fov import FOVCollection
 from .keteutils.propagate import (
     calc_geometries,
     make_nongravs_models,
+    prepare_nbody_orbits,
     replace_loaded_with_spice,
 )
-from .keteutils import (
-    get_default_spice_targets,
-    get_spice_asteroid_desigs,
-    map_spice_name_to_desig,
-    KETE_ASTEROIDS_PHYSICS,
-)
-from .ioutils.ephemeris import compact_ephem_parq_cols, EPH_DTYPES_BASE
+from .keteutils.statevec import select_states_by_desig
 from .ssoflux import comet_mag, iau_hg_mag
 from .utils import listmask, tdb2utc
 
@@ -205,12 +206,7 @@ class Locator:
     """A base class for locators."""
 
     def __init__(self, fovs):
-        if fovs is None:
-            self._fovc = None
-        elif isinstance(fovs, FOVCollection):
-            self._fovc = fovs
-        else:
-            self._fovc = FOVCollection(fovs)
+        self.fovc = fovs
 
     @property
     def fovc(self):
@@ -704,11 +700,15 @@ class SSOLocator(Locator):
         self._spin_orb_desigs = orb["desig"]
         spin_map = _normalize_spin_models(spins, orb)
 
-        spice_mask = orb["desig"].isin(get_spice_asteroid_desigs())
+        nbody_orb, spice_orb, _ = prepare_nbody_orbits(
+            orb,
+            use_nongravs=False,
+            drop_major_asteroids=drop_major_asteroids,
+        )
         if spice_asteroid_orb is not None:
             self._spice_asteroid_orb = spice_asteroid_orb
         else:
-            self._spice_asteroid_orb = orb.loc[spice_mask].copy()
+            self._spice_asteroid_orb = spice_orb
         if spin_map is not None:
             valid_spin_desigs = set(orb["desig"]).union(
                 self._spice_asteroid_orb["desig"]
@@ -723,8 +723,7 @@ class SSOLocator(Locator):
             for desig in self._spice_asteroid_sbdbdesigs
         ]
 
-        if drop_major_asteroids:
-            orb = orb.loc[~spice_mask]
+        orb = nbody_orb
         self._orb = orb
 
         if isinstance(non_gravs, bool):
@@ -747,6 +746,26 @@ class SSOLocator(Locator):
                 simstates = kete.SimultaneousStates.load_parquet(simstates)
                 self.jd0 = simstates.jd
                 self.states_propagated_jd0 = simstates.states
+
+            self.states_propagated_jd0 = self._select_orb_states(
+                self.states_propagated_jd0
+            )
+
+    def _select_orb_states(self, states: list) -> list:
+        """Select cached states whose designations are present in ``self.orb``.
+
+        Delegates matching to
+        :func:`~skyloc.select_states_by_desig`. The input order is preserved.
+        Missing states are ignored. Raises `ValueError` if desig duplicates
+        found (>1 selected state has the same designation).
+        """
+        selected, _, duplicates = select_states_by_desig(states, self.orb["desig"])
+        if duplicates:
+            raise ValueError(
+                "Cached states contain duplicate orbit designation "
+                f"{sorted(duplicates)[0]!r}."
+            )
+        return selected
 
     def _validate_orb(self, orb):
         """Validate the orbit DataFrame."""
@@ -779,7 +798,7 @@ class SSOLocator(Locator):
         ~1s per 1M objects in orb at first call
         on MBP 14" [2024, macOS 15.2, M4Pro(8P+4E/G20c/N16c/48G)]
         """
-        return kete.mpc.table_to_states(self.orb)
+        return kete.mpc.table_to_states(self.orb) if len(self.orb) else []
 
     def propagate_n_body(
         self,
@@ -843,6 +862,11 @@ class SSOLocator(Locator):
             output = str(output)
             output_exists = Path(output).exists()
 
+        if self.fovc is not None and len(self.fovc) == 0:
+            self.jd0 = None
+            self.states_propagated_jd0 = []
+            return
+
         if not isinstance(jd0, (float, int)):
             # Use the mean JD of the FOVs
             jd0 = jd0(self.fovc.fov_jds)
@@ -865,7 +889,9 @@ class SSOLocator(Locator):
         load_from_cache = output_exists and not overwrite
 
         if load_from_cache:
-            states0 = kete.SimultaneousStates.load_parquet(output).states
+            states0 = self._select_orb_states(
+                kete.SimultaneousStates.load_parquet(output).states
+            )
             logger.debug("Loaded cached states from %s", output)
         else:
             n_states = len(self.states_from_orb)
@@ -878,14 +904,18 @@ class SSOLocator(Locator):
                         f"{len(selected_mask)=} does not match number of objects {n_states}"
                     )
 
-            states0 = list(
-                kete.propagate_n_body(
-                    listmask(self.states_from_orb, selected_mask),
-                    jd=jd0,
-                    include_asteroids=include_asteroids,
-                    non_gravs=listmask(self.non_gravs, selected_mask),
-                    suppress_errors=suppress_errors,
+            states0 = (
+                list(
+                    kete.propagate_n_body(
+                        listmask(self.states_from_orb, selected_mask),
+                        jd=jd0,
+                        include_asteroids=include_asteroids,
+                        non_gravs=listmask(self.non_gravs, selected_mask),
+                        suppress_errors=suppress_errors,
+                    )
                 )
+                if selected_mask.any()
+                else []
             )
             logger.info("Propagated %d states to JD %.2f", len(states0), jd0)
 
@@ -896,7 +926,7 @@ class SSOLocator(Locator):
             states0 = replace_loaded_with_spice(states0, jd0)
 
         # Save to output file if requested (and not loaded from cache)
-        if output is not None and not load_from_cache:
+        if output is not None and not load_from_cache and states0:
             kete.SimultaneousStates(states0).save_parquet(output)
             # Reload to ensure consistency
             states0 = kete.SimultaneousStates.load_parquet(output).states
@@ -1011,11 +1041,14 @@ class SSOLocator(Locator):
                 spice2check.extend(spice_targets)
 
             spice2check = list(dict.fromkeys(spice2check))
-            try:
-                result = kete.fov.fov_spice_check(spice2check, self.fovc.fovlist)
-                spice_simstas.extend(result)
-            except Exception as e:
-                logger.debug("fov_spice_check failed: %s", e)
+            if spice2check and len(self.fovc):
+                try:
+                    result = kete.fov.fov_spice_check(spice2check, self.fovc.fovlist)
+                    spice_simstas.extend(result)
+                except Exception as e:
+                    raise RuntimeError(
+                        f"SPICE FOV check failed for targets {spice2check}"
+                    ) from e
 
             if spice_simstas:
                 logger.info(

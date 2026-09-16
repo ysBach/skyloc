@@ -1,6 +1,9 @@
 """Tools related to ``State`` and ``Vector`` objects from kete."""
 
+from __future__ import annotations
+
 import logging
+from collections.abc import Iterable
 
 import numpy as np
 
@@ -11,7 +14,60 @@ from ._util import parse_frame
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["make_kete_state", "ecl2eq", "eq2ecl", "eq2gal", "gal2eq"]
+__all__ = [
+    "make_kete_state",
+    "select_states_by_desig",
+    "ecl2eq",
+    "eq2ecl",
+    "eq2gal",
+    "gal2eq",
+]
+
+
+def select_states_by_desig(
+    states: Iterable[kete.State], desigs: Iterable[str]
+) -> tuple[list[kete.State], set[str], set[str]]:
+    """Select states whose designation is required, and report identity gaps.
+
+    Matching is exact: ``state.desig`` and the entries of `desigs` are compared
+    as-is, with no normalization or coercion. The caller decides what to do
+    about the reported gaps.
+
+    Parameters
+    ----------
+    states : iterable
+        Objects exposing a `desig` attribute, such as :class:`~kete.State`.
+
+    desigs : iterable of str
+        Required designations.
+
+    Returns
+    -------
+    selected : list
+        The matching states, by reference, in input order. Repeated
+        designations are all kept, so the caller can see them.
+
+    missing : set
+        Required designations that no state supplied.
+
+    duplicates : set
+        Required designations supplied by more than one state. Duplicates
+        among states that are not required are ignored.
+    """
+    required = set(desigs)
+    selected = []
+    seen = set()
+    duplicates = set()
+    for state in states:
+        desig = state.desig
+        if desig not in required:
+            continue
+        if desig in seen:
+            duplicates.add(desig)
+        else:
+            seen.add(desig)
+        selected.append(state)
+    return selected, required - seen, duplicates
 
 
 def _state2list(states):

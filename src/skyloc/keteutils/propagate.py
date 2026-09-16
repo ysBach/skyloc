@@ -6,27 +6,130 @@ observer-centric geometries (phase angle, distances, RA/Dec, ecliptic
 coordinates), and constructing non-gravitational force models.
 """
 
+from __future__ import annotations
+
+import logging
 from collections.abc import Mapping
 from pathlib import Path
-import logging
+from typing import Any
 
-from ._kete_import import kete, require_kete
 import numpy as np
 import pandas as pd
 
 from ..geometry import calc_subpoints, ecl2eq, eq2gal
 from ._constants import KETE_ASTEROIDS_PHYSICS
+from ._kete_import import kete, require_kete
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "make_nongravs_models",
+    "prepare_nbody_orbits",
     "orb2state_propagate",
     "calc_geometries",
     "replace_loaded_with_spice",
 ]
 
 DEGPERDAY2ARCSECPERMIN = 3600 / (24 * 60)
+
+
+def prepare_nbody_orbits(
+    orb: pd.DataFrame,
+    m_ng: bool | np.ndarray | pd.Series | list[bool] | None = None,
+    *,
+    use_nongravs: bool = True,
+    drop_major_asteroids: bool = True,
+) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any] | None]:
+    """Partition an orbit table into n-body rows and SPICE-asteroid rows.
+
+    The five large asteroids kete loads as perturbers (1 Ceres, 2 Pallas,
+    4 Vesta, 10 Hygiea, 704 Interamnia) can report self-impacts when they are
+    themselves propagated, so they are handled through SPICE rather than
+    n-body integration. This is the single place that decides which rows take
+    which path.
+
+    Parameters
+    ----------
+    orb : pandas.DataFrame
+        Orbit table containing a `"desig"` column. Never mutated; the index and
+        row order of both partitions are inherited unchanged.
+
+    m_ng : bool, array-like of bool, optional
+        Passed unchanged to :func:`~skyloc.make_nongravs_models`;
+        see that function for mask semantics. Array masks must align
+        positionally with the full input `orb`, before filtering.
+
+    use_nongravs : bool, optional
+        Whether to build non-gravitational models. Default is `True`.
+
+    drop_major_asteroids : bool, optional
+        If `True`, exclude the SPICE asteroids from `nbody_orb`. The
+        `spice_orb` partition is returned either way. Default is `True`.
+
+    Returns
+    -------
+    nbody_orb : pandas.DataFrame
+        Rows to propagate by n-body integration.
+
+    spice_orb : pandas.DataFrame
+        Rows for the SPICE asteroids, independent of
+        `drop_major_asteroids`.
+
+    models_by_desig : dict or None
+        A mapping covering every row of `orb`, or `None` when `use_nongravs` is
+        `False` or `nbody_orb` is empty. Otherwise, an all-`False` `m_ng` mask
+        produces a mapping whose values are all `None`.
+
+    Raises
+    ------
+    ValueError
+        If `"desig"` is absent, holds missing values, is not entirely
+        `str`, or contains duplicates.
+
+    Notes
+    -----
+    Numeric designations are rejected rather than coerced: silently casting
+    them would change object identity, cached-state matching and spin-model
+    keys. Models are built from the full `orb` so `m_ng` stays positionally
+    valid; rows excluded from `nbody_orb` still reach
+    :func:`~skyloc.make_nongravs_models` and their
+    models are simply unused.
+
+    Validation inspects the values themselves rather than the column dtype, so
+    `object`, `string` and categorical ``"desig"`` columns behave identically.
+    """
+    if "desig" not in orb.columns:
+        raise ValueError("orb must have a 'desig' column.")
+
+    desigs = orb["desig"]
+    if desigs.isna().any():
+        raise ValueError("orb['desig'] must not contain missing values.")
+    if len(orb):
+        inferred = pd.api.types.infer_dtype(desigs.to_numpy(), skipna=False)
+        if inferred != "string":
+            raise ValueError(
+                "orb['desig'] must contain only str designations; got inferred "
+                f"type {inferred!r}. Numeric designations are rejected because "
+                "coercing them would change object identity and spin keys."
+            )
+    if desigs.duplicated().any():
+        dups = sorted(set(desigs[desigs.duplicated()]))
+        raise ValueError(f"Duplicate orbit designation(s): {dups}")
+
+    spice_mask = desigs.isin(set(KETE_ASTEROIDS_PHYSICS))
+    spice_orb = orb.loc[spice_mask].copy()
+    nbody_orb = orb.loc[~spice_mask] if drop_major_asteroids else orb
+
+    if not use_nongravs or len(nbody_orb) == 0:
+        return nbody_orb, spice_orb, None
+
+    models = make_nongravs_models(orb, m_ng)
+    if len(models) != len(orb):
+        raise RuntimeError(
+            f"make_nongravs_models returned {len(models)} models "
+            f"for {len(orb)} orbit rows."
+        )
+    return nbody_orb, spice_orb, dict(zip(desigs, models))
 
 
 @require_kete
