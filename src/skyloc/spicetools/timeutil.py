@@ -10,7 +10,11 @@ import ctypes
 import numpy as np
 from astropy.time import Time
 
-J2000_TDB = Time(2451545.0, format="jd", scale="tdb")
+from ..consts import S_PER_DAY
+
+#: JD(TDB) of the J2000 epoch.
+JD_J2000_TDB = 2451545.0
+J2000_TDB = Time(JD_J2000_TDB, format="jd", scale="tdb")
 
 
 def times2et(times, return_c: bool = False, **kwargs):
@@ -55,3 +59,18 @@ def times2et(times, return_c: bool = False, **kwargs):
         ets_c = [ctypes.c_double(_et) for _et in ets]
         return times, ets, ets_c
     return times, ets
+
+
+def jd_tdb2et(jd_tdb):
+    """JD(TDB) -> ET (TDB seconds past J2000), cheap and vectorized.
+
+    Use for values already known to be JD(TDB) in inner loops; for arbitrary
+    time inputs or scales use `times2et`. Float64 JD limits precision to
+    ~40 us.
+    """
+    return (np.asarray(jd_tdb, dtype=np.float64) - JD_J2000_TDB) * S_PER_DAY
+
+
+def et2jd_tdb(et):
+    """ET (TDB seconds past J2000) -> JD(TDB), cheap and vectorized."""
+    return np.asarray(et, dtype=np.float64) / S_PER_DAY + JD_J2000_TDB
