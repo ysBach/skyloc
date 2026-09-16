@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ..geometry import calc_subpoints, ecl2eq, eq2gal
+from ..geometry import calc_subpoints, ecl2eq, eq2gal, observer_geometry, sky_motion_pa
 from ._constants import KETE_ASTEROIDS_PHYSICS
 from ._kete_import import kete, require_kete
 
@@ -590,47 +590,32 @@ def calc_geometries(
             )
         )
 
-    # r_obs is also needed for solar elongation, so compute it for every call.
-    # Keeping this vectorized avoids an additional per-object calculation in
-    # the ephemeris path.
-    r_obs = np.linalg.norm(obs2obj_xyz, axis=1)
-    sun2obs_dist = np.linalg.norm(sun2obs_xyz)
-
-    # Solar elongation: angle between the observer-to-target and
-    # observer-to-Sun vectors (Target-Observer-Sun).
-    with np.errstate(divide="ignore", invalid="ignore"):
-        cos_elong = -np.sum(obs2obj_xyz * sun2obs_xyz, axis=1) / (r_obs * sun2obs_dist)
-        elong = np.rad2deg(np.arccos(np.clip(cos_elong, -1.0, 1.0)))
+    # Shared observing geometry (skyloc.geometry.obsgeom). Kete semantics stay
+    # here: object states are light-time corrected, the observer is at the
+    # FOV epoch, obs2obj is their difference and obs2sun = -sun2obs
+    # (ecliptic, AU).
+    core = observer_geometry(
+        obs2obj_xyz,
+        sun2obj_xyz,
+        -sun2obs_xyz,
+        alpha=do_alpha,
+        dists=do_alpha or do_dists,
+    )
 
     # Identify the leading side using the ecliptic-frame z component of
     # (observer-to-Sun) x (observer-to-target). Positive is increasing
     # observer-centered ecliptic longitude from Sun to target.
     cross_z = sun2obs_xyz[1] * obs2obj_xyz[:, 0] - sun2obs_xyz[0] * obs2obj_xyz[:, 1]
-    geoms["elong"] = elong
+    geoms["elong"] = core["elong"]
     geoms["elong_lead"] = cross_z > 0.0
 
-    # Phase angle alpha: angle between (-obs2obj) and (-sun2obj)
-    # This is the Sun-Object-Observer angle
-    # cos(alpha) = dot(-obs2obj, -sun2obj) / (|obs2obj| * |sun2obj|)
-    #            = dot(obs2obj, sun2obj) / (|obs2obj| * |sun2obj|)
+    # Sun-Object-Observer phase angle and distances (AU). If do_alpha=True,
+    # distances are always returned (required for alpha).
+    if do_alpha:
+        geoms["alpha"] = core["alpha"]
     if do_alpha or do_dists:
-        # NOTE: r_hel is computed if do_alpha or do_dists is True; r_obs was
-        # computed above because it is also required for elongation.
-        r_hel = np.linalg.norm(sun2obj_xyz, axis=1)  # |sun2obj|
-
-        if do_alpha:
-            # Dot product of obs2obj and sun2obj for each object
-            dot_product = np.sum(obs2obj_xyz * sun2obj_xyz, axis=1)
-            # Clamp to [-1, 1] to avoid numerical issues with arccos
-            cos_alpha = dot_product / (r_obs * r_hel)
-            cos_alpha = np.clip(cos_alpha, -1.0, 1.0)
-            geoms["alpha"] = np.rad2deg(np.arccos(cos_alpha))
-
-        # Helio/observer-centric distances
-        # If do_alpha=True, distances are always returned (required for alpha)
-        if do_alpha or do_dists:
-            geoms["r_hel"] = r_hel
-            geoms["r_obs"] = r_obs
+        geoms["r_hel"] = core["r_hel"]
+        geoms["r_obs"] = core["r_obs"]
 
     # Heliocentric ecliptic coordinates of the object
     # lon = atan2(y, x), lat = atan2(z, sqrt(x^2 + y^2))
@@ -668,9 +653,8 @@ def calc_geometries(
         else:
             geoms["racosdec_rate"] = radec[:, 2]
             geoms["dec_rate"] = radec[:, 3]
-        geoms["sky_motion"] = np.hypot(geoms["racosdec_rate"], geoms["dec_rate"])
-        geoms["sky_motion_pa"] = np.rad2deg(
-            np.arctan2(geoms["racosdec_rate"], geoms["dec_rate"])
+        geoms["sky_motion"], geoms["sky_motion_pa"] = sky_motion_pa(
+            geoms["racosdec_rate"], geoms["dec_rate"]
         )
 
         # sun_target_pa: PA of the Sun-to-target direction as seen from the observer,
