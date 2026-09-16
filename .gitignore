@@ -71,6 +71,7 @@ coverage.xml
 *.py,cover
 .hypothesis/
 .pytest_cache/
+.ruff_cache/
 cover/
 
 # Translations
@@ -94,12 +95,28 @@ instance/
 docs/_build/
 docs/_autosummary/
 
+# Quarto documentation: regenerate from QMD and source docstrings.
+.venv-docs/
+docs/quarto/api/
+docs/quarto/_site/
+docs/quarto/.quarto/
+docs/quarto/notebooks/*
+!docs/quarto/notebooks/_metadata.yml
+!docs/quarto/notebooks/archive-notice.html
+docs/quarto/objects.json
+docs/quarto/_freeze/
+
+# Generated dust-notebook figure exports (from either working directory).
+docs/**/_static/dust3d-*.png
+docs/**/_static/dust3d-*.pdf
+
 # PyBuilder
 .pybuilder/
 target/
 
 # Jupyter Notebook
 .ipynb_checkpoints
+__marimo__/
 
 # IPython
 profile_default/
