@@ -1,14 +1,17 @@
-"""Stderr filtering utilities for suppressing kete's Rust-level messages.
+"""Stderr filtering utilities for Python-level stderr streams.
 
-Kete's n-body propagator prints impact-detection warnings to stderr via
-Rust's ``eprintln!`` macro.  These utilities temporarily redirect
-``sys.stderr`` to filter out those messages during propagation runs.
+These utilities wrap and temporarily redirect Python's ``sys.stderr`` stream
+to filter messages matching given string prefixes.
+
+Note that swapping ``sys.stderr`` in Python only intercepts calls to
+``sys.stderr.write()``. It cannot intercept direct writes to operating-system
+file descriptor 2, such as messages emitted by compiled C libraries or Rust's
+``eprintln!`` macro.
 """
-
-# tools to redirect stderr(eprintln!) from kete's rust code.
 
 import sys
 from contextlib import contextmanager
+
 from ._util import get_kete_loaded_objects
 
 __all__ = [
@@ -46,7 +49,7 @@ class FilteredStderr:
 
 @contextmanager
 def filter_stderr(filter_startswith):
-    """Redirect stderr to filter out specific strings.
+    r"""Redirect stderr to filter out specific strings.
 
     Parameters
     ----------
@@ -57,18 +60,19 @@ def filter_stderr(filter_startswith):
     -------
     None
 
+    Notes
+    -----
+    This context manager only filters calls made through Python's
+    `sys.stderr` object. It does not intercept direct operating-system
+    file descriptor 2 writes (e.g. from C or Rust native code).
+
     Examples
     --------
     ::
 
-        with filter_stderr(["impact detected", "warning:"]):
-            states0 = kete.propagate_n_body(
-                self.states_from_orb[states_mask],
-                jd=jd0,
-                include_asteroids=include_asteroids,
-                non_gravs=self.non_gravs,
-                suppress_errors=suppress_errors,
-        )
+        with filter_stderr(["[WARN]"]):
+            sys.stderr.write("[WARN] Suppressed warning\n")
+            sys.stderr.write("[INFO] Visible message\n")
     """
     original_stderr = sys.stderr
     filtered_stderr = FilteredStderr(filter_startswith, original_stderr)
