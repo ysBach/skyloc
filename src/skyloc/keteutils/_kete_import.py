@@ -5,18 +5,23 @@ This module provides a single mechanism to import kete only when needed,
 and raises informative errors if kete is not installed.
 """
 
+from __future__ import annotations
+
 import inspect
 from functools import wraps
 
-__all__ = ["kete", "KETE_AVAILABLE", "require_kete"]
+__all__ = [
+    "kete",
+    "KETE_AVAILABLE",
+    "require_kete",
+]
 
 KETE_AVAILABLE = False
 kete = None
 
 try:
-    import kete as _kete
+    import kete
 
-    kete = _kete
     KETE_AVAILABLE = True
 except ImportError:
     KETE_AVAILABLE = False
@@ -70,7 +75,9 @@ def require_kete(func=None):
         @wraps(func)
         def wrapper(*args, **kwargs):
             if not KETE_AVAILABLE:
-                raise ImportError(f"{func_name} requires kete, but it is not installed.\n\n{msg}")
+                raise ImportError(
+                    f"{func_name} requires kete, but it is not installed.\n\n{msg}"
+                )
             return func(*args, **kwargs)
 
         return wrapper
@@ -83,7 +90,9 @@ def require_kete(func=None):
             func_name = None
 
         if func_name:
-            raise ImportError(f"{func_name} requires kete, but it is not installed.\n\n{msg}")
+            raise ImportError(
+                f"{func_name} requires kete, but it is not installed.\n\n{msg}"
+            )
         raise ImportError(msg)
 
     return None

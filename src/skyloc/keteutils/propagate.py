@@ -18,6 +18,7 @@ import pandas as pd
 
 from ..geometry import calc_subpoints, ecl2eq, eq2gal, observer_geometry, sky_motion_pa
 from ._constants import KETE_ASTEROIDS_PHYSICS
+from ._kete_compat import table_to_states
 from ._kete_import import kete, require_kete
 
 logger = logging.getLogger(__name__)
@@ -388,11 +389,11 @@ def orb2state_propagate(
     else:
         # Convert to kete State object
         try:
-            states = kete.mpc.table_to_states(orb)
+            states = table_to_states(orb)
         except AttributeError:
             # in case desig is index, not in column.
             orb["desig"] = orb.index
-            states = kete.mpc.table_to_states(orb)
+            states = table_to_states(orb)
             del orb["desig"]
 
         states0 = kete.propagate_n_body(

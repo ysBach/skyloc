@@ -1,15 +1,26 @@
 from ._constants import KETE_ASTEROIDS_PHYSICS, KETE_PLANETS
+from ._kete_compat import (  # noqa: F401 -- public converter and status
+    KETE_ECCPARA_FIX_NEEDED,
+    KETE_ECCPARA_FIX_REASON,
+    table_to_states,
+)
+from ._util import *
 from .fov import *
 from .propagate import *
-from .stderr import *
 from .spice import *
-from ._util import *
 from .statevec import *
-
+from .stderr import *
 
 # Default targets for SpiceLocator
 DEFAULT_SPICE_PLANETS = [
-    "mercury", "venus", "mars", "jupiter", "saturn", "uranus", "neptune", "pluto"
+    "mercury",
+    "venus",
+    "mars",
+    "jupiter",
+    "saturn",
+    "uranus",
+    "neptune",
+    "pluto",
 ]
 
 

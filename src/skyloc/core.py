@@ -13,6 +13,7 @@ from .keteutils import (
     KETE_ASTEROIDS_PHYSICS,
     get_default_spice_targets,
     map_spice_name_to_desig,
+    table_to_states,
 )
 from .keteutils._kete_import import kete
 from .keteutils.fov import FOVCollection
@@ -798,7 +799,7 @@ class SSOLocator(Locator):
         ~1s per 1M objects in orb at first call
         on MBP 14" [2024, macOS 15.2, M4Pro(8P+4E/G20c/N16c/48G)]
         """
-        return kete.mpc.table_to_states(self.orb) if len(self.orb) else []
+        return table_to_states(self.orb) if len(self.orb) else []
 
     def propagate_n_body(
         self,
