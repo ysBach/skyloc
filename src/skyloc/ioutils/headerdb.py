@@ -6,7 +6,6 @@ including WCS key generation and header-based coordinate transformations.
 
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 __all__ = [
@@ -45,11 +44,12 @@ def generate_sip_wcs_keys(sip=3, pv=True, cd=True):
     --------
     Basic usage in a subclass::
 
-        from skyloc.ioutils.headerdb import HeaderDBBase, generate_sip_wcs_keys
+        import skyloc as sloc
+        import skyloc.ioutils.headerdb
 
-        WCS_KEYS = generate_sip_wcs_keys(sip=3, pv=True, cd=True)
+        WCS_KEYS = sloc.ioutils.headerdb.generate_sip_wcs_keys(sip=3, pv=True, cd=True)
 
-        class MyHeaderDB(HeaderDBBase):
+        class MyHeaderDB(sloc.ioutils.headerdb.HeaderDBBase):
             def __init__(self, fpath, ...):
                 db = my_loader(fpath)
                 super().__init__(db, fpath, wcs_keys=WCS_KEYS)
@@ -58,14 +58,24 @@ def generate_sip_wcs_keys(sip=3, pv=True, cd=True):
     # Core WCS keys (always included)
     keys = [
         "WCSAXES",
-        "CRPIX1", "CRPIX2",
-        "CRVAL1", "CRVAL2",
-        "CTYPE1", "CTYPE2",
-        "CUNIT1", "CUNIT2",
-        "CDELT1", "CDELT2",
-        "PC1_1", "PC1_2", "PC2_1", "PC2_2",
-        "LONPOLE", "LATPOLE",
-        "RADESYS", "EQUINOX",
+        "CRPIX1",
+        "CRPIX2",
+        "CRVAL1",
+        "CRVAL2",
+        "CTYPE1",
+        "CTYPE2",
+        "CUNIT1",
+        "CUNIT2",
+        "CDELT1",
+        "CDELT2",
+        "PC1_1",
+        "PC1_2",
+        "PC2_1",
+        "PC2_2",
+        "LONPOLE",
+        "LATPOLE",
+        "RADESYS",
+        "EQUINOX",
         "WCSNAME",
     ]
 
@@ -285,6 +295,7 @@ class HeaderDBBase:
         """
         if wcs_class is None:
             from astropy.wcs import WCS
+
             wcs_class = WCS
 
         # Determine actual ID column
@@ -313,22 +324,24 @@ class HeaderDBBase:
         cols_needed.extend(available_keys)
         cols_needed = list(dict.fromkeys(c for c in cols_needed if c in _db.columns))
 
-        # Clean and convert
-        df_clean = _db[cols_needed].where(pd.notna(_db[cols_needed]), None)
-        row_dicts = df_clean.to_dict("records")
+        # Convert only the needed columns; omit missing values when building
+        # each header because pandas can retain NaN in float columns.
+        row_dicts = _db[cols_needed].to_dict("records")
 
         # Build WCS dictionary
         wcs_dict = {}
 
         for row in row_dicts:
             obs_id = row.get(actual_id_col)
-            if obs_id is None:
+            if pd.isna(obs_id):
                 continue
 
             group_val = row.get(group_col) if group_col else None
+            if group_col and pd.isna(group_val):
+                continue
 
             # Build header dict
-            hdr = {k: row[k] for k in available_keys if row.get(k) is not None}
+            hdr = {k: row[k] for k in available_keys if not pd.isna(row[k])}
             if not hdr:
                 continue
 
