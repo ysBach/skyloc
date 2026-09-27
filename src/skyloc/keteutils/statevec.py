@@ -9,6 +9,7 @@ import numpy as np
 
 from ..geometry import ecl2eq, eq2ecl, eq2gal, gal2eq
 from ..utils import as_iter
+from ._constants import KETE_ASTEROIDS_PHYSICS
 from ._kete_import import kete, require_kete
 from ._util import parse_frame
 
@@ -17,6 +18,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "make_kete_state",
     "select_states_by_desig",
+    "select_cached_states",
     "ecl2eq",
     "eq2ecl",
     "eq2gal",
@@ -68,6 +70,99 @@ def select_states_by_desig(
             seen.add(desig)
         selected.append(state)
     return selected, required - seen, duplicates
+
+
+_SPICE_ASTEROID_ALIASES = {
+    alias: str(desig)
+    for desig, info in KETE_ASTEROIDS_PHYSICS.items()
+    for alias in (str(desig), str(info["name"]).lower(), str(info["spkid"]))
+}
+
+
+def select_cached_states(
+    states: Iterable[kete.State],
+    desigs: Iterable[str],
+    *,
+    drop_spice_aliases: bool = True,
+    require_complete: bool = True,
+    expected_jd: float | None = None,
+    jd_tol: float = 1e-5,
+) -> list[kete.State]:
+    """Select a validated set of cached states for the requested designations.
+
+    State order follows the cache. When `expected_jd` is supplied, each
+    selected state must be within `jd_tol` days of that TDB epoch, matching
+    the propagation skip tolerance used by `SSOLocator`.
+
+    Parameters
+    ----------
+    states : iterable of kete.State
+        States loaded from a cache.
+    desigs : iterable of str
+        Required orbit designations.
+    drop_spice_aliases : bool, optional
+        If `True`, discard cache entries for Kete-loaded asteroids identified
+        by SBDB number, SPICE name, or SPICE ID. Default is `True`.
+    require_complete : bool, optional
+        If `True`, raise when any requested designation is absent. Duplicate
+        requested states always raise. Default is `True`.
+    expected_jd : float, optional
+        Required TDB epoch for selected states. If omitted, epochs are not
+        checked.
+    jd_tol : float, optional
+        Positive epoch tolerance in days. Used only when `expected_jd` is
+        supplied. Default is `1e-5`.
+
+    Returns
+    -------
+    list of kete.State
+        Selected states in cache order, retaining the original state objects.
+
+    Raises
+    ------
+    ValueError
+        If a requested state is duplicated, required coverage is incomplete,
+        or a selected state's epoch is invalid or outside `jd_tol`.
+    """
+    candidates = (
+        state
+        for state in states
+        if not drop_spice_aliases
+        or str(state.desig).lower() not in _SPICE_ASTEROID_ALIASES
+    )
+    selected, missing, duplicates = select_states_by_desig(candidates, desigs)
+
+    if duplicates:
+        duplicate = sorted(duplicates)[0]
+        raise ValueError(f"Cached states contain duplicate designation {duplicate!r}.")
+    if require_complete and missing:
+        raise ValueError(
+            f"Cached states are missing required designations: {sorted(missing)!r}."
+        )
+
+    if expected_jd is not None:
+        expected_jd = float(expected_jd)
+        jd_tol = float(jd_tol)
+        if not np.isfinite(expected_jd):
+            raise ValueError("expected_jd must be finite.")
+        if not np.isfinite(jd_tol) or jd_tol <= 0:
+            raise ValueError("jd_tol must be finite and positive.")
+        for state in selected:
+            try:
+                state_jd = float(state.jd)
+            except (AttributeError, TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"Cached state {state.desig!r} has no numeric JD."
+                ) from exc
+            if not np.isfinite(state_jd):
+                raise ValueError(f"Cached state {state.desig!r} has a non-finite JD.")
+            if abs(state_jd - expected_jd) >= jd_tol:
+                raise ValueError(
+                    f"Cached state {state.desig!r} is at JD {state_jd:.12f}; "
+                    f"expected {expected_jd:.12f} within {jd_tol:g} days."
+                )
+
+    return selected
 
 
 def _state2list(states):

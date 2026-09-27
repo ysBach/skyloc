@@ -23,7 +23,7 @@ from .keteutils.propagate import (
     prepare_nbody_orbits,
     replace_loaded_with_spice,
 )
-from .keteutils.statevec import select_states_by_desig
+from .keteutils.statevec import select_cached_states
 from .ssoflux import comet_mag, iau_hg_mag
 from .utils import listmask, tdb2utc
 
@@ -755,18 +755,15 @@ class SSOLocator(Locator):
     def _select_orb_states(self, states: list) -> list:
         """Select cached states whose designations are present in ``self.orb``.
 
-        Delegates matching to
-        :func:`~skyloc.select_states_by_desig`. The input order is preserved.
-        Missing states are ignored. Raises `ValueError` if desig duplicates
-        found (>1 selected state has the same designation).
+        Missing states are ignored because output caches may contain only a
+        subset of the orbit table. Duplicate matches raise `ValueError`.
         """
-        selected, _, duplicates = select_states_by_desig(states, self.orb["desig"])
-        if duplicates:
-            raise ValueError(
-                "Cached states contain duplicate orbit designation "
-                f"{sorted(duplicates)[0]!r}."
-            )
-        return selected
+        return select_cached_states(
+            states,
+            self.orb["desig"],
+            drop_spice_aliases=self._drop_major_asteroids,
+            require_complete=False,
+        )
 
     def _validate_orb(self, orb):
         """Validate the orbit DataFrame."""
