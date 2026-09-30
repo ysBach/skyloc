@@ -1,4 +1,10 @@
-"""Spin-axis and IAU rotation helpers."""
+"""Spin-axis and IAU rotation helpers.
+
+`IAU_ASTEROID_SPINS` contains opt-in Ceres and Vesta models from NAIF's
+``pck00011.tpc`` (WGCCRE 2015, Archinal et al. 2018). Keys are lowercase
+body names; poles are equatorial J2000 and rotation epochs are TDB JD.
+These fixed models are independent of the kernels loaded by a caller.
+"""
 
 from dataclasses import dataclass
 from typing import Optional
@@ -8,6 +14,7 @@ import numpy as np
 from .frames import ecl2eq, eq2ecl, eq2gal, gal2eq
 
 __all__ = [
+    "IAU_ASTEROID_SPINS",
     "IAUSpin",
     "Pole",
     "wrap180",
@@ -171,3 +178,22 @@ class IAUSpin:
             x_axis.shape,
         )
         return x_axis, y_axis, z_axis
+
+
+# https://naif.jpl.nasa.gov/pub/naif/generic_kernels/pck/pck00011.tpc
+# Archinal et al. (2018), doi:10.1007/s10569-017-9805-5.
+# Pole coordinates and W0 are degrees; wdot is deg/day from J2000 TDB.
+IAU_ASTEROID_SPINS = {
+    "ceres": IAUSpin(
+        pole=Pole(291.418, 66.764, frame="equatorial"),
+        w0=170.650,
+        wdot=952.1532,
+        t0=2451545.0,
+    ),
+    "vesta": IAUSpin(
+        pole=Pole(309.031, 42.235, frame="equatorial"),
+        w0=285.39,
+        wdot=1617.3329428,
+        t0=2451545.0,
+    ),
+}

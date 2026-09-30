@@ -1,18 +1,18 @@
-from pathlib import Path
-from urllib import request
 import base64
 import logging
-import requests
-from astropy.table import vstack
-import numpy as np
-from .keteutils._kete_import import kete, require_kete
-from astropy import units as u
-from astropy import constants as c
-from astropy.table import Table
+from pathlib import Path
+from urllib import request
 
-from .utils import tdb2utc
-from .keteutils import parse_frame, is_spk_loaded
+import numpy as np
+import requests
+from astropy import constants as c
+from astropy import units as u
+from astropy.table import Table, vstack
+
 from .configs import HORIZONS_DEPOCHS, PKG_PATH
+from .keteutils import is_spk_loaded, parse_frame
+from .keteutils._kete_import import kete, require_kete
+from .utils import tdb2utc
 
 logger = logging.getLogger(__name__)
 
@@ -319,7 +319,9 @@ def horizons_vector(
 
     spin : `~skyloc.geometry.Pole` or `~skyloc.geometry.IAUSpin`, optional
         If provided, append sub-solar and sub-observer latitude columns. A
-        complete `~skyloc.geometry.IAUSpin` also appends longitude columns.
+        complete `~skyloc.geometry.IAUSpin` also appends longitude columns
+        and `dhour_obs` in degrees, using the frozen-Sun rotational convention
+        of `~skyloc.geometry.calc_subpoints`.
         ``refplane="body"`` is not supported with spin geometry.
 
     **kwargs : dict, optional

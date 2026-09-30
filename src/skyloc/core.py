@@ -372,7 +372,8 @@ class SpiceLocator(Locator):
         add_jds=True,
         output=None,
         overwrite=False,
-    ):
+        spins: Optional[Mapping] = None,
+    ) -> None:
         """Calculate ephemerides for SPICE objects in the FOVs.
 
         Parameters
@@ -401,7 +402,26 @@ class SpiceLocator(Locator):
 
         overwrite : bool, optional
             If `True`, overwrite existing output file. Default is `False`.
+
+        spins : Mapping or None, optional
+            Opt-in spin/pole models keyed by target designation as emitted in
+            the SPICE states (for example lowercase ``"ceres"`` or
+            ``"vesta"`` for default SPICE asteroids, or ``"mars barycenter"``).
+            Keys must match the emitted state designations exactly; unmatched
+            mapping keys are ignored, consistent with `calc_geometries`.
+            Complete `~skyloc.geometry.IAUSpin` instances populate sub-solar
+            and sub-observer coordinates (``subsol_lat``, ``subobs_lat``,
+            ``subsol_lon``, ``subobs_lon``, ``dhour_obs``). `~skyloc.geometry.Pole`
+            instances populate subpoint latitudes only. Target-state epochs
+            retarded by light-time are preserved during spin orientation
+            evaluation. Sequences or non-mapping inputs raise `TypeError`.
+            Default is `None`.
         """
+        if spins is not None and not isinstance(spins, Mapping):
+            raise TypeError(
+                f"spins must be a Mapping or None, got {type(spins).__name__}"
+            )
+
         if not self.fov_check_simstates:
             logger.warning("No valid SPICE FOV states for ephemeris calculation.")
             self.eph = None
@@ -413,7 +433,9 @@ class SpiceLocator(Locator):
         obsids = []
 
         for idx, _simulstates in enumerate(self.fov_check_simstates):
-            geoms = calc_geometries(_simulstates, rates_in_arcsec_per_min=True)
+            geoms = calc_geometries(
+                _simulstates, rates_in_arcsec_per_min=True, spin=spins
+            )
 
             # For SPICE objects, we don't have H/G magnitudes, use placeholder
             geoms["vmag"] = np.full(len(geoms["desig"]), 99.0, dtype=np.float32)
