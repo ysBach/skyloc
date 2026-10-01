@@ -79,6 +79,20 @@ _SPICE_ASTEROID_ALIASES = {
 }
 
 
+def _check_jd_tol(
+    jd_tol: float, name: str = "jd_tol", *, allow_zero: bool = False
+) -> float:
+    """Validate a finite positive epoch tolerance in days.
+
+    Set `allow_zero=True` to also accept `0`; `name` labels range errors.
+    """
+    jd_tol = float(jd_tol)
+    if not np.isfinite(jd_tol) or jd_tol < 0 or (jd_tol == 0 and not allow_zero):
+        kind = "non-negative" if allow_zero else "positive"
+        raise ValueError(f"{name} must be finite and {kind}.")
+    return jd_tol
+
+
 def select_cached_states(
     states: Iterable[kete.State],
     desigs: Iterable[str],
@@ -142,11 +156,9 @@ def select_cached_states(
 
     if expected_jd is not None:
         expected_jd = float(expected_jd)
-        jd_tol = float(jd_tol)
         if not np.isfinite(expected_jd):
             raise ValueError("expected_jd must be finite.")
-        if not np.isfinite(jd_tol) or jd_tol <= 0:
-            raise ValueError("jd_tol must be finite and positive.")
+        jd_tol = _check_jd_tol(jd_tol)
         for state in selected:
             try:
                 state_jd = float(state.jd)

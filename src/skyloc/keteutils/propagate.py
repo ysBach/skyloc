@@ -8,13 +8,19 @@ coordinates), and constructing non-gravitational force models.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
-from collections.abc import Mapping
+import os
+import tempfile
+from collections.abc import Iterable, Mapping
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 
 from ..geometry import calc_subpoints, ecl2eq, eq2gal, observer_geometry, sky_motion_pa
 from ._constants import KETE_ASTEROIDS_PHYSICS
@@ -26,6 +32,8 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "make_nongravs_models",
     "prepare_nbody_orbits",
+    "CachedOrbPropagator",
+    "nongrav_parameters",
     "orb2state_propagate",
     "calc_geometries",
     "replace_loaded_with_spice",
@@ -190,72 +198,315 @@ def replace_loaded_with_spice(states, jd):
     return new_states
 
 
-@require_kete
-def make_nongravs_models(
-    orb,
-    m_ng=None,
-    c_a1="A1",
-    c_a2="A2",
-    c_a3="A3",
-    c_dt="DT",
-    alpha=0.1112620426,
-    r_0=2.808,
-    m=2.15,
-    n=5.093,
-    k=4.6142,
-    c_alpha="alpha",
-    c_r0="r_0",
-    c_m="m",
-    c_n="n",
-    c_k="k",
-):
-    """Create a list of non-gravitational models for the objects in the orbit file.
+# Bump only when cache interpretation changes without changing fingerprint inputs.
+_NBODY_CACHE_VERSION = 1
 
-    **Requires kete**: This function needs kete to be installed.
-    Install with: ``pip install skyloc[kete]``
+
+class CachedOrbPropagator:
+    """Prepare a fixed orbit catalog for repeated n-body propagation.
+
+    Use this optionally after ``orb, m_ng = fetch_orb(...)`` when repeated
+    propagation or shared state caches are needed. `fetch_orb` still supplies
+    orbit data; locators still receive `orb` alongside the propagated states.
+
+    Source states, non-gravitational models, and their fingerprint are built
+    once. SPICE perturbers are excluded using `prepare_nbody_orbits`.
+    Exclusion matches exact SBDB numbers. Names and SPICE IDs for those five
+    bodies are rejected; use their SBDB numbers in `orb['desig']` instead.
+    Construct a new catalog when the orbital elements or force settings change.
 
     Parameters
     ----------
-    orb : pd.DataFrame
-        Orbit file with columns of orbital elements.
+    orb : pandas.DataFrame
+        Orbital elements accepted by `table_to_states`, with unique string
+        `desig` values. The input table is not modified.
+    m_ng : bool or array-like of bool, optional
+        Rows with non-gravitational acceleration, aligned with the full input
+        table. If absent, inferred by `nongrav_parameters`.
+    use_nongravs : bool, optional
+        Use the orbit table's comet acceleration parameters. Defaults to `True`.
+    include_asteroids, suppress_errors : bool, optional
+        Fixed options passed to Kete propagation. Both default to `True`.
+        Kete may return NaN vectors for failed objects with `suppress_errors`.
+        Chained NaN states stay failed; propagation does not retry those objects
+        from orbital elements.
 
-    m_ng : bool, array-like of bool, optional
-        A boolean mask indicating which objects have non-gravitational
-        parameters. If not provided, it will be calculated based on the
-        columns `c_a1`, `c_a2`, `c_a3`, and `c_dt` (mask is `True` when any
-        of these columns is not zero).
+    Notes
+    -----
+    Cache identity includes the actual source vectors, normalized force
+    parameters, propagation settings, and Kete version. A Kete version change
+    therefore rebuilds caches. Changes to kernels or a locally modified Kete
+    build with an unchanged version require discarding old caches and warm
+    starts.
 
+    Each cache is one Parquet file with its fingerprint and TDB epoch stored
+    in the file's metadata. Moving or renaming that file preserves the cache.
+    Missing or invalid metadata causes a rebuild.
+    """
+
+    @require_kete
+    def __init__(
+        self,
+        orb: pd.DataFrame,
+        m_ng: bool | Iterable[bool] | None = None,
+        *,
+        use_nongravs: bool = True,
+        include_asteroids: bool = True,
+        suppress_errors: bool = True,
+    ) -> None:
+        from .statevec import _SPICE_ASTEROID_ALIASES, select_cached_states
+
+        nbody_orb, _, _ = prepare_nbody_orbits(orb, use_nongravs=False)
+        for desig in nbody_orb["desig"]:
+            sbdb_desig = _SPICE_ASTEROID_ALIASES.get(desig.lower())
+            if sbdb_desig is not None:
+                raise ValueError(
+                    f"Reserved SPICE asteroid alias {desig!r}; use SBDB "
+                    f"designation {sbdb_desig!r} in orb['desig']."
+                )
+        parameters = (
+            nongrav_parameters(orb, m_ng)
+            if use_nongravs and len(nbody_orb)
+            else [None] * len(orb)
+        )
+        parameters = dict(zip(orb["desig"], parameters))
+        self._states = tuple(table_to_states(nbody_orb)) if len(nbody_orb) else ()
+        self._desigs = tuple(nbody_orb["desig"])
+        self._include_asteroids = include_asteroids
+        self._suppress_errors = suppress_errors
+        self._models = {
+            desig: None
+            if parameters[desig] is None
+            else kete.propagation.NonGravModel.new_comet(**parameters[desig])
+            for desig in self._desigs
+        }
+        select_cached_states(self._states, self._desigs, drop_spice_aliases=False)
+        digest = hashlib.sha256()
+        for state in sorted(self._states, key=lambda state: state.desig):
+            record = (
+                state.desig,
+                float(state.jd),
+                list(state.pos),
+                list(state.vel),
+                str(state.frame),
+                int(state.center_id),
+                parameters[state.desig],
+            )
+            digest.update(json.dumps(record, sort_keys=True).encode())
+            digest.update(b"\n")
+        settings = (
+            _NBODY_CACHE_VERSION,
+            version("kete"),
+            include_asteroids,
+            suppress_errors,
+        )
+        digest.update(json.dumps(settings).encode())
+        self._fingerprint = digest.hexdigest()
+
+    def load_cache(
+        self, path: str | Path, *, jd: float | None = None, jd_tol: float = 1e-5
+    ) -> kete.SimultaneousStates | None:
+        """Load a compatible cache, optionally requiring a particular TDB JD.
+
+        With `jd=None`, accept its stored epoch for use as a warm start.
+        Missing files, incompatible metadata, or invalid coverage/epoch return
+        `None`. Permission and other I/O errors propagate.
+
+        Each cached epoch must differ from `jd` by less than `jd_tol` days
+        (default `1e-5`). The tolerance must be finite and positive; with
+        `jd=None`, the requested-epoch check is skipped. Cached states retain
+        their stored epoch. The footer-vs-state check keeps `1e-5` days.
+        """
+        from .statevec import _check_jd_tol, select_cached_states
+
+        if jd is not None and not np.isfinite(jd):
+            raise ValueError("jd must be finite.")
+        # Outside the try below, which turns ValueError into a cache miss.
+        jd_tol = _check_jd_tol(jd_tol)
+        path = Path(path)
+        try:
+            # Kete maps filesystem errors to ValueError. Check access with
+            # Python first so permission failures remain visible to callers.
+            with path.open("rb") as stream:
+                metadata = pq.read_metadata(stream).metadata or {}
+                if (
+                    metadata.get(b"skyloc.nbody.fingerprint")
+                    != self._fingerprint.encode()
+                ):
+                    return None
+                epoch = float(metadata.get(b"skyloc.nbody.jd", b"nan"))
+                if not np.isfinite(epoch):
+                    return None
+                cached = kete.SimultaneousStates.load_parquet(str(path))
+                # Kete reopens the filename; reject a replacement that occurred
+                # between reading provenance and loading the states.
+                if not os.path.samestat(os.fstat(stream.fileno()), path.stat()):
+                    return None
+            # Integrity check: default tolerance, never the user's.
+            states = select_cached_states(
+                cached.states,
+                self._desigs,
+                drop_spice_aliases=False,
+                expected_jd=epoch,
+            )
+            if jd is not None:
+                select_cached_states(
+                    states,
+                    self._desigs,
+                    drop_spice_aliases=False,
+                    expected_jd=jd,
+                    jd_tol=jd_tol,
+                )
+        except (FileNotFoundError, ValueError) as exc:
+            logger.info("Ignoring cache %s: %s", path, exc)
+            return None
+        return kete.SimultaneousStates(states)
+
+    def propagate(
+        self,
+        jd: float,
+        *,
+        output: str | Path,
+        initial_states: Iterable[kete.State] | None = None,
+        overwrite: bool = False,
+        jd_tol: float = 1e-5,
+    ) -> kete.SimultaneousStates | None:
+        """Load or compute this catalog's states at one TDB Julian date.
+
+        `initial_states` must cover the catalog exactly once and originate
+        from this catalog's dynamics. Pass states returned by `load_cache`
+        or an earlier `propagate` call. Invalid explicit seeds raise.
+        With no seed, propagation starts from the orbital-element states.
+
+        `overwrite=True` recomputes even if the output cache is compatible.
+        `jd_tol` (days, finite and positive) is how far a cached epoch may
+        differ from `jd` and still be reused; cached states keep their stored
+        epoch. It does not affect the check on newly integrated states.
+        An empty ordinary catalog returns `None`. Output validation and
+        propagation errors leave an existing cache untouched. Concurrent
+        writers to the same output path are not supported.
+
+        Notes
+        -----
+        A private temporary directory beside `output` holds the new file until
+        states and metadata have been written. Replacement preserves the old
+        cache on earlier errors. The published file uses normal process-umask
+        permissions. Normal exit and Python exceptions remove the staging
+        directory; a forced kill can leave it behind, but readers ignore it.
+        No companion file or permanent cache directory is required.
+
+        Kete supplies the Parquet schema. PyArrow reads and rewrites that table
+        to add metadata without changing its column types or values. This
+        costs one additional table read/write. Atomic replacement does not
+        guarantee power-loss durability.
+        """
+        from .statevec import _check_jd_tol, select_cached_states
+
+        jd = float(jd)
+        if not np.isfinite(jd):
+            raise ValueError("jd must be finite.")
+        jd_tol = _check_jd_tol(jd_tol)
+        states = (
+            list(self._states)
+            if initial_states is None
+            else select_cached_states(
+                initial_states, self._desigs, drop_spice_aliases=False
+            )
+        )
+        if not self._states:
+            return None
+        if not overwrite:
+            cached = self.load_cache(output, jd=jd, jd_tol=jd_tol)
+            if cached is not None:
+                return cached
+        propagated = kete.propagate_n_body(
+            states,
+            jd=jd,
+            include_asteroids=self._include_asteroids,
+            non_gravs=[self._models[state.desig] for state in states],
+            suppress_errors=self._suppress_errors,
+        )
+        result = kete.SimultaneousStates(
+            # Fresh output keeps the default tolerance, independent of jd_tol.
+            select_cached_states(
+                propagated, self._desigs, drop_spice_aliases=False, expected_jd=jd
+            )
+        )
+        path = Path(output)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(
+            prefix=f".{path.name}.", dir=path.parent
+        ) as staging:
+            temporary = Path(staging) / path.name
+            result.save_parquet(str(temporary))
+            with pq.ParquetFile(temporary) as source:
+                table = source.read()
+            table = table.replace_schema_metadata(
+                {
+                    **(table.schema.metadata or {}),
+                    b"skyloc.nbody.fingerprint": self._fingerprint.encode(),
+                    b"skyloc.nbody.jd": str(jd).encode(),
+                }
+            )
+            pq.write_table(table, temporary)
+            temporary.replace(path)
+        return result
+
+
+def nongrav_parameters(
+    orb: pd.DataFrame,
+    m_ng: bool | Iterable[bool] | None = None,
+    c_a1: str = "A1",
+    c_a2: str = "A2",
+    c_a3: str = "A3",
+    c_dt: str = "DT",
+    alpha: float | np.ndarray = 0.1112620426,
+    r_0: float | np.ndarray = 2.808,
+    m: float | np.ndarray = 2.15,
+    n: float | np.ndarray = 5.093,
+    k: float | np.ndarray = 4.6142,
+    c_alpha: str = "alpha",
+    c_r0: str = "r_0",
+    c_m: str = "m",
+    c_n: str = "n",
+    c_k: str = "k",
+) -> list[dict[str, float] | None]:
+    """Normalize the comet acceleration parameters used to construct Kete models.
+
+    Parameters
+    ----------
+    orb : pandas.DataFrame
+        Source orbit table. Row order is preserved and the input is unchanged.
+    m_ng : bool or array-like of bool, optional
+        Rows that use a model. If absent, a nonzero normalized A1, A2, A3, or DT
+        selects the row. Absent columns, missing values, and nonnumeric values
+        count as zero.
     c_a1, c_a2, c_a3, c_dt : str, optional
-        Column names in the orbit file for the non-gravitational parameters.
-        Default is "A1", "A2", "A3", and "DT".
-
-    c_alpha, c_r0, c_m, c_n, c_k : str, optional
-        Column names in the orbit file for the non-gravitational model
-        parameters `r_0`, `m`, `n`, and `k`, respectively.
-
+        Source column names. A1/A2/A3 are in AU/day²; DT is in days.
     alpha, r_0, m, n, k : float or array-like, optional
-        Default parameters for the non-gravitational model. If `orb` contains
-        columns for these (`c_alpha`, `c_r0`, `c_m`, `c_n`, `c_k`), the
-        values will be used as `.fillna()` defaults if scalar or `orb[col] =
-        value` if array-like. Array-like defaults must be one-dimensional and
-        contain one value per original row of `orb`.
+        Radial-law defaults. `r_0` is in AU; the other values are dimensionless.
+        Scalars fill missing entries; arrays replace the column and must align
+        with the full input table.
+    c_alpha, c_r0, c_m, c_n, c_k : str, optional
+        Source column names for the radial-law parameters.
 
     Returns
     -------
-    non_gravs : list of `~kete.NonGravModel`
-        A list of non-gravitational models for each object in the orbit file.
-        If an object does not have a non-gravitational model, it will be `None`.
-
+    list of dict or None
+        One constructor-argument dictionary per selected row, otherwise `None`.
+        These exact values can be used for both model construction and caching.
     """
     # Broadcast parameters to match orb length if needed
     nobj = len(orb)
 
-    if m_ng is None:  # If not provided...
+    if m_ng is None:
+        force_columns = [c for c in (c_a1, c_a2, c_a3, c_dt) if c in orb.columns]
         m_ng = (
-            ((orb[c_a1] != 0.0) & ~pd.isna(orb[c_a1]))
-            | ((orb[c_a2] != 0.0) & ~pd.isna(orb[c_a2]))
-            | ((orb[c_a3] != 0.0) & ~pd.isna(orb[c_a3]))
-            | ((orb[c_dt] != 0.0) & ~pd.isna(orb[c_dt]))
+            orb[force_columns]
+            .apply(pd.to_numeric, errors="coerce")
+            .fillna(0.0)
+            .ne(0.0)
+            .any(axis=1)
         )
 
     if isinstance(m_ng, bool):
@@ -296,35 +547,49 @@ def make_nongravs_models(
             )
         orb_ng[col] = values[m_ng]
 
-    non_gravs = np.array([None] * nobj)
+    names = ["a1", "a2", "a3", "dt", "alpha", "r_0", "m", "n", "k"]
+    columns = [c_a1, c_a2, c_a3, c_dt, c_alpha, c_r0, c_m, c_n, c_k]
+    parameters = [None] * nobj
+    for index, values in zip(
+        np.flatnonzero(m_ng), orb_ng[columns].itertuples(index=False, name=None)
+    ):
+        values = [float(value) for value in values]
+        if not np.isfinite(values).all():
+            raise ValueError(
+                f"Non-gravitational parameters must be finite (row {index})."
+            )
+        parameters[index] = dict(zip(names, values))
+    return parameters
 
-    # Extract column arrays once (much faster than .iterrows() row-by-row access)
-    ng_indices = np.where(m_ng)[0]
-    a1_vals = orb_ng[c_a1].values
-    a2_vals = orb_ng[c_a2].values
-    a3_vals = orb_ng[c_a3].values
-    dt_vals = orb_ng[c_dt].values
-    alpha_vals = orb_ng[c_alpha].values
-    r0_vals = orb_ng[c_r0].values
-    m_vals = orb_ng[c_m].values
-    n_vals = orb_ng[c_n].values
-    k_vals = orb_ng[c_k].values
 
-    for j, i in enumerate(ng_indices):
-        ng = kete.propagation.NonGravModel.new_comet(
-            a1=a1_vals[j],
-            a2=a2_vals[j],
-            a3=a3_vals[j],
-            dt=dt_vals[j],
-            alpha=alpha_vals[j],
-            r_0=r0_vals[j],
-            m=m_vals[j],
-            n=n_vals[j],
-            k=k_vals[j],
-        )
-        non_gravs[i] = ng
+@require_kete
+def make_nongravs_models(
+    orb: pd.DataFrame, m_ng: bool | Iterable[bool] | None = None, **kwargs: Any
+) -> np.ndarray:
+    """Build Kete comet models from normalized orbit-table parameters.
 
-    return non_gravs
+    Parameters
+    ----------
+    orb : pandas.DataFrame
+        Source orbit table, with one output entry per row.
+    m_ng : bool or array-like of bool, optional
+        Rows using non-gravitational acceleration.
+    **kwargs
+        Column names and radial-law defaults accepted by `nongrav_parameters`.
+
+    Returns
+    -------
+    numpy.ndarray
+        Kete models, with `None` for rows without non-gravitational forces.
+    """
+    parameters = nongrav_parameters(orb, m_ng, **kwargs)
+    return np.array(
+        [
+            None if row is None else kete.propagation.NonGravModel.new_comet(**row)
+            for row in parameters
+        ],
+        dtype=object,
+    )
 
 
 def orb2state_propagate(
@@ -454,8 +719,10 @@ def calc_geometries(
         to output.
     spin : `~skyloc.geometry.IAUSpin`, dict, or `None`, optional
         IAU spin model, or spin/pole models keyed by state designation.
-        Complete `~skyloc.geometry.IAUSpin` models add `subsol_lon`
-        and `subobs_lon`; `~skyloc.geometry.Pole` models add latitude
+        Complete `~skyloc.geometry.IAUSpin` models add `subsol_lon`,
+        `subobs_lon`, and `dhour_obs` (degrees, afternoon-positive in the
+        frozen-Sun convention of `~skyloc.geometry.calc_subpoints`);
+        `~skyloc.geometry.Pole` models add latitude
         columns only. Epochs follow input state epochs; normal
         skyloc/Kete ephemeris states are already observer-light-time
         corrected. Unmatched mapping entries do not add subpoint columns.

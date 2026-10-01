@@ -23,7 +23,7 @@ from .keteutils.propagate import (
     prepare_nbody_orbits,
     replace_loaded_with_spice,
 )
-from .keteutils.statevec import select_cached_states
+from .keteutils.statevec import _check_jd_tol, select_cached_states
 from .ssoflux import comet_mag, iau_hg_mag
 from .utils import listmask, tdb2utc
 
@@ -76,6 +76,8 @@ def locator_twice(
     non_gravs=[True, True],
     calc_ephems_crude=False,
     use_spice_for_loaded=(True, True),
+    *,
+    jd0_tol: float = 1e-5,
 ):
     """Simple utility function to run SSOLocator twice
 
@@ -89,10 +91,10 @@ def locator_twice(
         `query.fetch_orb()`.
 
     simstates : `~kete.SimultaneousStates`, path-like, optional
-        If provided, use it as the initial states for propagation.
-        load the existing propagated states from the given
-        parquet file instead of propagating the orbits again for the first
-        calculation. Default is `None`.
+        Reuse supplied states in either pass when their epoch matches that
+        pass's target within `jd0_tol` days. At a different epoch, propagate
+        from `orb`, not from these states. A path loads a Parquet file
+        without validating its catalog fingerprint. Default is `None`.
 
     drop_major_asteroids : bool, optional
         If `True`, drop major asteroids (those loaded in kete) from the
@@ -136,8 +138,21 @@ def locator_twice(
         large asteroids loaded in kete after the n-body FOV state check.
         Default is ``(True, True)``.
 
+    jd0_tol : float, optional
+        Finite, non-negative epoch tolerance in days for both passes.
+        Reuse requires an epoch difference strictly less than this value;
+        `0` disables reuse. Default is `1e-5` days (0.864 seconds).
+        Reused states retain their epoch. This is not a positional accuracy
+        guarantee.
+
     Notes
     -----
+    For repeated full-catalog caches, optionally prepare states with
+    `CachedOrbPropagator` and pass its result here alongside the same `orb`.
+    Matching-epoch states bypass propagation, so their force settings must
+    be suitable for either pass that reuses them. Missing cached objects
+    are omitted; this function does not validate full-catalog provenance.
+
     Arguments `jd0`, `include_asteroids`, and `dt_limit` must be 2-tuple, such
     that 0-th is used for the first crude calculation and 1-th is used for the
     second refined calculation.
@@ -150,6 +165,7 @@ def locator_twice(
     results for the objects that are actually in the FoVs.
 
     """
+    jd0_tol = _check_jd_tol(jd0_tol, "jd0_tol", allow_zero=True)
     if simstates is not None:
         if not isinstance(simstates, kete.SimultaneousStates):
             simstates = kete.SimultaneousStates.load_parquet(simstates)
@@ -163,6 +179,7 @@ def locator_twice(
     )
     sl1.propagate_n_body(
         jd0=jd0[0],
+        jd0_tol=jd0_tol,
         suppress_errors=suppress_errors,
         include_asteroids=include_asteroids[0],
     )
@@ -190,6 +207,7 @@ def locator_twice(
     )
     sl2.propagate_n_body(
         jd0=jd0[1],
+        jd0_tol=jd0_tol,
         suppress_errors=suppress_errors,
         include_asteroids=include_asteroids[1],
     )
@@ -675,11 +693,11 @@ class SSOLocator(Locator):
             `query.fetch_orb()`.
 
         simstates : `~kete.SimultaneousStates`, path-like, or `None`, optional
-            Pre-propagated states to use as starting points. Accepts a
-            `kete.SimultaneousStates` object or a path to a parquet file
-            saved by `kete.SimultaneousStates.save_parquet`. If `None`,
-            `propagate_n_body` must be called before `fov_state_check`.
-            Default is `None`.
+            Pre-propagated states at a common epoch, or a Parquet path.
+            `propagate_n_body` reuses them only when their epoch matches its
+            target within `jd0_tol`; otherwise it starts from `orb`.
+            File paths load without catalog-fingerprint validation. If `None`,
+            call `propagate_n_body` before `fov_state_check`. Default is `None`.
 
         non_gravs : list, bool, optional
             A list of non-gravitational terms for each object. If provided, then
@@ -823,7 +841,7 @@ class SSOLocator(Locator):
     def propagate_n_body(
         self,
         jd0=np.mean,
-        jd0_tol=1e-5,
+        jd0_tol: float = 1e-5,
         suppress_errors=True,
         include_asteroids=False,
         objmask=None,
@@ -841,12 +859,12 @@ class SSOLocator(Locator):
             Default is `np.mean`, which uses the mean JD of the FOVs.
 
         jd0_tol : float, optional
-            The tolerance for the JD of the FOVs in days. If the
-            `self.states_propagated_jd0` is within `jd0_tol` of the target
-            `jd0`, the propagation will be skipped. This is to avoid
-            unnecessary propagation when the states are already close enough to
-            the target epoch.
-            Default is `1e-5` (day), i.e., 0.864 odseconds.
+            Finite, non-negative epoch tolerance in days. Reuse existing
+            states when their epoch differs from `jd0` by strictly less than
+            this value and `objmask` is `None`. `0` disables this reuse.
+            Default is `1e-5` days (0.864 seconds). Reused states retain their
+            epoch; this is not a positional accuracy guarantee.
+            Existing `output` files still load when `overwrite=False`.
 
         suppress_errors : bool, optional
             If `True`, errors during propagation will return NaN for the relevant
@@ -877,6 +895,7 @@ class SSOLocator(Locator):
         the calculation. This means a completely meaningless results can be
         returned if the file is not up to date.
         """
+        jd0_tol = _check_jd_tol(jd0_tol, "jd0_tol", allow_zero=True)
         output_exists = False
         if output is not None:
             output = str(output)
