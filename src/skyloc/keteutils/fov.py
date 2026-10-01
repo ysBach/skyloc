@@ -288,14 +288,18 @@ def make_fovlist(fovs, output=None, overwrite=False, sort=False):
 def _fov_observer(
     state_desig: str,
     jd_tdb: float | kete.Time,
-    pos_au: ArrayLike | kete.Vector,
-    vel_aupd: ArrayLike | kete.Vector,
+    pos_au: ArrayLike | kete.Vector | None,
+    vel_aupd: ArrayLike | kete.Vector | None,
     pos_frame: str | kete.Frames | None,
     vel_frame: str | kete.Frames | None,
     center_id: int,
     fov_to_sun: bool,
 ) -> kete.State:
     """Create an observer with shared frame defaults and optional Sun centering."""
+    if pos_au is None:
+        pos_au = (0.0, 0.0, 0.0)
+    if vel_aupd is None:
+        vel_aupd = (0.0, 0.0, 0.0)
     if pos_frame is None:
         pos_frame = kete.Frames.Ecliptic
     if vel_frame is None:
@@ -317,19 +321,20 @@ def _fov_observer(
 def make_rect_fov(
     state_desig,
     jd_tdb,
-    pos_au,
-    vel_aupd,
     center_ra_deg,
     center_dec_deg,
     rotation_deg,
+    *,
     lon_width_deg=0.1,
     lat_width_deg=0.1,
+    pos_au=None,
+    vel_aupd=None,
     pos_frame=None,
     vel_frame=None,
     center_id=399,
     fov_to_sun=True,
 ):
-    """Make kete RectangleFOV
+    """Create a rectangular field of view and its observer state.
 
     **Requires kete**: This function needs kete to be installed.
     Install with: ``pip install skyloc[kete]``
@@ -337,38 +342,38 @@ def make_rect_fov(
     Parameters
     ----------
     state_desig : str
-        Name of the observer `State` used in the RectanlgeFOV object.
+        Name of the observer state.
 
     jd_tdb : float or `kete.Time`
         The time of the state in TDB jd time, see `kete.Time`.
 
-    pos_au, vel_aupd : array_like
-        Position and velocity of the object in au and au/day, respectively,
-        with respect to the center (`center_id`).
-
     center_ra_deg, center_dec_deg : float
-        The center of the FOV in equatorial J2000 RA/DEC in degrees.
+        Required field center in equatorial J2000 RA/Dec, in degrees.
 
     rotation_deg : float
-        The rotation of the field of view in degrees.
+        Required rotation of the field of view in degrees.
 
     lon_width_deg, lat_width_deg : float, optional
         The width of the FOV in degrees, by default 0.1 degrees in both
         longitude and latitude.
+
+    pos_au, vel_aupd : array_like, `kete.Vector`, or None, optional
+        Observer position in au and velocity in au/day, relative to `center_id`.
+        Each omitted or `None` vector defaults to ``(0, 0, 0)`` before any
+        Sun-centered conversion. With `center_id=399`, this places the observer
+        at Earth's center. Supplied `kete.Vector` inputs keep their own frames.
 
     pos_frame, vel_frame : `kete.Frames`, str, optional
         The frame of the position and velocity, by default
         `kete.Frames.Ecliptic`.
 
     center_id : int, optional
-        The center of the FOV, by default 399 (Earth geocenter; NOT Earth-Moon
-        barycenter (``3``)).
+        Origin of the observer position and velocity. Default `399` is Earth's
+        center; the Earth-Moon barycenter is `3`.
 
     fov_to_sun : bool, optional
-        If True, the field of view is centered on the Sun, by default True.
-        Note that kete's fov must be centered around the Sun to avoid any
-        "surprises" when checking an object is in the FOV.
-
+        Convert the observer state to Sun-centered coordinates. Default `True`;
+        changing the center requires suitable SPICE coverage.
 
     Returns
     -------
@@ -403,17 +408,18 @@ def make_rect_fov(
 def make_cone_fov(
     state_desig,
     jd_tdb,
-    pos_au,
-    vel_aupd,
     center_ra_deg,
     center_dec_deg,
+    *,
     radius_deg=0.1,
+    pos_au=None,
+    vel_aupd=None,
     pos_frame=None,
     vel_frame=None,
     center_id=399,
     fov_to_sun=True,
 ):
-    """Make kete ConeFOV
+    """Create a conical field of view and its observer state.
 
     **Requires kete**: This function needs kete to be installed.
     Install with: ``pip install skyloc[kete]``
@@ -421,36 +427,34 @@ def make_cone_fov(
     Parameters
     ----------
     state_desig : str
-        Name of the observer `State` used in the ConeFOV object.
+        Name of the observer state.
 
     jd_tdb : float or `kete.Time`
         The time of the state in TDB jd time, see `kete.Time`.
 
-    pos_au, vel_aupd : array_like
-        Position and velocity of the object in au and au/day, respectively,
-        with respect to the center (`center_id`).
-
     center_ra_deg, center_dec_deg : float
-        The center of the FOV in equatorial J2000 RA/DEC in degrees.
-
-    rotation_deg : float
-        The rotation of the field of view in degrees.
+        Required field center in equatorial J2000 RA/Dec, in degrees.
 
     radius_deg : float, optional
         The radius of the FOV in degrees, by default 0.1 degrees.
+
+    pos_au, vel_aupd : array_like, `kete.Vector`, or None, optional
+        Observer position in au and velocity in au/day, relative to `center_id`.
+        Each omitted or `None` vector defaults to ``(0, 0, 0)`` before any
+        Sun-centered conversion. With `center_id=399`, this places the observer
+        at Earth's center. Supplied `kete.Vector` inputs keep their own frames.
 
     pos_frame, vel_frame : `kete.Frames`, str, optional
         The frame of the position and velocity, by default
         `kete.Frames.Ecliptic`.
 
     center_id : int, optional
-        The center of the FOV, by default 399 (Earth geocenter; NOT Earth-Moon
-        barycenter (``3``)).
+        Origin of the observer position and velocity. Default `399` is Earth's
+        center; the Earth-Moon barycenter is `3`.
 
     fov_to_sun : bool, optional
-        If True, the field of view is centered on the Sun, by default True.
-        Note that kete's fov must be centered around the Sun to avoid any
-        "surprises" when checking an object is in the FOV.
+        Convert the observer state to Sun-centered coordinates. Default `True`;
+        changing the center requires suitable SPICE coverage.
 
     Returns
     -------
@@ -484,14 +488,14 @@ def make_cone_fov(
 def make_omni_fov(
     state_desig,
     jd_tdb,
-    pos_au,
-    vel_aupd,
+    pos_au=None,
+    vel_aupd=None,
     pos_frame=None,
     vel_frame=None,
     center_id=399,
     fov_to_sun=True,
 ):
-    """Make kete OmniDirectionalFOV
+    """Create an all-sky field of view and its observer state.
 
     **Requires kete**: This function needs kete to be installed.
     Install with: ``pip install skyloc[kete]``
@@ -499,27 +503,28 @@ def make_omni_fov(
     Parameters
     ----------
     state_desig : str
-        Name of the observer `State` used in the OmniDirectionalFOV object.
+        Name of the observer state.
 
     jd_tdb : float or `kete.Time`
         The time of the state in TDB jd time, see `kete.Time`.
 
-    pos_au, vel_aupd : array_like
-        Position and velocity of the object in au and au/day, respectively,
-        with respect to the center (`center_id`).
+    pos_au, vel_aupd : array_like, `kete.Vector`, or None, optional
+        Observer position in au and velocity in au/day, relative to `center_id`.
+        Each omitted or `None` vector defaults to ``(0, 0, 0)`` before any
+        Sun-centered conversion. With `center_id=399`, this places the observer
+        at Earth's center. Supplied `kete.Vector` inputs keep their own frames.
 
     pos_frame, vel_frame : `kete.Frames`, str, optional
         The frame of the position and velocity, by default
         `kete.Frames.Ecliptic`.
 
     center_id : int, optional
-        The center of the FOV, by default 399 (Earth geocenter; NOT Earth-Moon
-        barycenter (``3``)).
+        Origin of the observer position and velocity. Default `399` is Earth's
+        center; the Earth-Moon barycenter is `3`.
 
     fov_to_sun : bool, optional
-        If True, the field of view is centered on the Sun, by default True.
-        Note that kete's fov must be centered around the Sun to avoid any
-        "surprises" when checking an object is in the FOV.
+        Convert the observer state to Sun-centered coordinates. Default `True`;
+        changing the center requires suitable SPICE coverage.
 
     Returns
     -------
