@@ -167,6 +167,10 @@ def fetch_orb(
 
     Notes
     -----
+    This returns orbit data, not propagated states. Use `orb` with
+    `SSOLocator` or `locator_twice`. For repeated full-catalog propagation,
+    optionally pass both outputs to ``CachedOrbPropagator(orb, m_ng)`` once.
+
     If, for some reasons, the user wants to save without dropping impacted or
     unreliable objects, they can just run `fetch_orb` with
     `drop_impacted=False`, etc, and then afterwards, load them by

@@ -1,26 +1,26 @@
-"""Logging utilities for skyloc package. (`help(skyloc.logging)`)
+"""Logging utilities for skyloc package. (`help(sloc.logging)`)
 
 Enabling Log Output
 -------------------
 By default, skyloc logs are set to WARNING level (quiet). To see log messages:
 
-    >>> import skyloc
-    >>> skyloc.set_log_level("INFO")   # Basic progress info
-    >>> skyloc.set_log_level("DEBUG")  # Verbose debugging
+    >>> import skyloc as sloc
+    >>> sloc.set_log_level("INFO")   # Basic progress info
+    >>> sloc.set_log_level("DEBUG")  # Verbose debugging
 
 Saving Logs to File
 -------------------
 To also write logs to a file:
 
     >>> import logging
-    >>> import skyloc
+    >>> import skyloc as sloc
     >>>
     >>> file_handler = logging.FileHandler("skyloc.log")
     >>> file_handler.setFormatter(
     ...     logging.Formatter("[%(levelname)s] %(name)s: %(message)s")
     ... )
     >>> logging.getLogger("skyloc").addHandler(file_handler)
-    >>> skyloc.set_log_level("INFO")
+    >>> sloc.set_log_level("INFO")
     >>>
     >>> # Now logs go to both terminal AND skyloc.log
 
@@ -29,7 +29,7 @@ Granular Control
 Control individual module verbosity:
 
     >>> import logging
-    >>> skyloc.set_log_level("WARNING")  # All quiet
+    >>> sloc.set_log_level("WARNING")  # All quiet
     >>> logging.getLogger("skyloc.query").setLevel(logging.DEBUG)  # Only query verbose
 
 Developer Note
@@ -60,16 +60,16 @@ def set_log_level(level, handler_level=None):
 
     Examples
     --------
-    >>> import skyloc
-    >>> skyloc.set_log_level("INFO")   # Enable info messages
-    >>> skyloc.set_log_level("DEBUG")  # Verbose debugging
-    >>> skyloc.set_log_level(logging.WARNING)  # Back to default (quiet)
+    >>> import skyloc as sloc
+    >>> sloc.set_log_level("INFO")   # Enable info messages
+    >>> sloc.set_log_level("DEBUG")  # Verbose debugging
+    >>> sloc.set_log_level(logging.WARNING)  # Back to default (quiet)
 
     Granular control available:
 
     >>> import logging
-    >>> import skyloc
-    >>> skyloc.set_log_level("WARNING")  # All quiet
+    >>> import skyloc as sloc
+    >>> sloc.set_log_level("WARNING")  # All quiet
     >>> logging.getLogger("skyloc.query").setLevel(logging.DEBUG)  # Only query verbose
     """
     logger = logging.getLogger(_PKG_LOGGER_NAME)
@@ -87,7 +87,11 @@ class _ISO8601Formatter(logging.Formatter):
 
         ct = datetime.fromtimestamp(record.created, tz=timezone.utc).astimezone()
         # ISO8601 with centiseconds: 2026-01-23T06:43:23.45+09:00
-        return ct.strftime("%Y-%m-%dT%H:%M:%S") + f".{int(record.msecs // 10):02d}" + ct.strftime("%z")
+        return (
+            ct.strftime("%Y-%m-%dT%H:%M:%S")
+            + f".{int(record.msecs // 10):02d}"
+            + ct.strftime("%z")
+        )
 
 
 def _setup_logger():
@@ -106,4 +110,3 @@ def _setup_logger():
 
 
 _setup_logger()
-
