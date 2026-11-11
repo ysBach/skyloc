@@ -6,66 +6,84 @@ optionally plots an interactive HTML.
 """
 
 import sys
+from typing import Any
 
 import click
 
-from ._ephem_common import (
-    DEFAULT_DEPOCH as _DEFAULT_DEPOCH,
-    epochs_from_range,
-)
+from ._ephem_common import DEFAULT_DEPOCH as _DEFAULT_DEPOCH
+from ._ephem_common import epochs_from_range
 
 
 @click.command(name="query-horizons")
 @click.argument("objid")
 @click.option(
-    "-o", "--output", required=True, type=click.Path(),
+    "-o",
+    "--output",
+    required=True,
+    type=click.Path(),
     help="Output Parquet file path.",
 )
 @click.option(
-    "--start", default=None,
+    "--start",
+    default=None,
     help=(
-        "Start time (ISO format, e.g. '2025-01-01'). "
-        "If omitted, uses the current time."
+        "Start time (ISO format, e.g. '2025-01-01'). If omitted, uses the current time."
     ),
 )
 @click.option(
-    "--stop", default=None,
+    "--stop",
+    default=None,
     help=(
-        "Stop time (ISO format, e.g. '2026-01-01'). "
-        "If omitted, uses the current time."
+        "Stop time (ISO format, e.g. '2026-01-01'). If omitted, uses the current time."
     ),
 )
 @click.option(
-    "--step", default="1d",
+    "--step",
+    default="1d",
     help="Step size in Horizons syntax, e.g. '1d', '6h', '30m'. Default: '1d'.",
 )
 @click.option(
-    "--epochs", "epoch_list", default=None,
+    "--epochs",
+    "epoch_list",
+    default=None,
     help=(
         "Comma-separated JD values to query at specific epochs instead of "
         "start/stop/step. Example: '2460600.5,2460601.5'."
     ),
 )
 @click.option(
-    "--location", default="500@399",
+    "--location",
+    default="500@399",
     help="Observer location code. Default: '500@399' (geocenter, Earth).",
 )
 @click.option(
-    "--in-tdb", is_flag=True, default=False,
+    "--quantities",
+    default=None,
+    help=(
+        "Horizons ephemeris quantity codes, passed through unchanged. Set this "
+        "to request fields outside the astroquery default set; omit to retain "
+        "the current default."
+    ),
+)
+@click.option(
+    "--in-tdb",
+    is_flag=True,
+    default=False,
     help=(
         "Interpret epoch times as TDB (Barycentric Dynamical Time). "
         "Default is False, i.e., epochs are in UTC."
     ),
 )
 @click.option(
-    "--compact/--no-compact", default=True,
-    help=(
-        "Compact the output Parquet (scaled int + HEALPix). "
-        "Default: --compact."
-    ),
+    "--compact/--no-compact",
+    default=True,
+    help=("Compact the output Parquet (scaled int + HEALPix). Default: --compact."),
 )
 @click.option(
-    "--plot", "plot_path", default=None, type=click.Path(),
+    "--plot",
+    "plot_path",
+    default=None,
+    type=click.Path(),
     help="If given, also save an interactive HTML plot to this path.",
 )
 @click.option(
@@ -87,6 +105,7 @@ def query_horizons_cli(
     step,
     epoch_list,
     location,
+    quantities,
     in_tdb,
     compact,
     plot_path,
@@ -146,6 +165,9 @@ def query_horizons_cli(
 
     # ---- query ----
     try:
+        query_kwargs = {}
+        if quantities is not None:
+            query_kwargs["quantities"] = quantities
         eph_raw, eph_df = horizons_quick(
             objid=objid,
             epochs=epochs,  # epochs can be a dict (range) or list (discrete)
@@ -153,14 +175,13 @@ def query_horizons_cli(
             location=location,
             in_tdb=in_tdb,
             auto_choose_recordnum=True,
+            **query_kwargs,
         )
     except Exception as exc:
         click.echo(f"Error querying Horizons: {exc}", err=True)
         sys.exit(1)
 
-    click.echo(
-        f"Queried {len(eph_df)} epochs for '{objid}' @ {location}", err=True
-    )
+    click.echo(f"Queried {len(eph_df)} epochs for '{objid}' @ {location}", err=True)
 
     # ---- extract extra columns from raw Horizons output ----
     from astropy import units as u
@@ -173,20 +194,28 @@ def query_horizons_cli(
     for dest, (src, unit) in _extra_cols.items():
         if src in eph_raw.colnames:
             try:
-                eph_df[dest] = eph_raw[src].to(unit).value
-            except Exception:
-                pass  # column may be masked or missing values
+                eph_df[dest] = _astropy_column_values(eph_raw[src], unit)
+            except (TypeError, ValueError):
+                # Some quantity sets omit units or return non-convertible fields.
+                continue
+
+    # ---- preserve all raw Horizons columns and their source units ----
+    eph_df = _preserve_horizons_columns(eph_raw, eph_df)
 
     # ---- optionally compact ----
     if compact:
-        from skyloc.ioutils.ephemeris import compact_ephem_parq_cols, EPH_DTYPES_BASE
+        from skyloc.ioutils.ephemeris import EPH_DTYPES_BASE, compact_ephem_parq_cols
 
         dtypes = EPH_DTYPES_BASE | {
             "elong": (360, "uint16", 65535, "float64"),
             "lunar_elong": (360, "uint16", 65535, "float64"),
             "gal_lat": (180, "int16", 32767, "float64"),
         }
+        column_units = dict(eph_df.attrs.get("ephem_column_units", {}))
+        column_descriptions = dict(eph_df.attrs.get("ephem_column_descriptions", {}))
         eph_df = compact_ephem_parq_cols(eph_df, dtypes=dtypes)
+        eph_df.attrs["ephem_column_units"] = column_units
+        eph_df.attrs["ephem_column_descriptions"] = column_descriptions
         click.echo("Compacted columns for storage.", err=True)
 
     # ---- save parquet ----
@@ -260,33 +289,35 @@ def _default_axis_configs(df):
     # Angles (right axis)
     angle_cols = tuple(c for c in ("alpha", "elong", "lunar_elong") if c in df.columns)
     if angle_cols:
-        n = len(angle_cols)
         configs["angle"] = dict(
             cols=angle_cols,
             side="right",
             title="Angle [deg]",
             range=(0, 150),
             color="#AB63FA",
-            lw=tuple([2, 1, 2][:n]),
-            dash=tuple(["solid", "solid", "dot"][:n]),
+            lw=tuple({"alpha": 2, "elong": 1, "lunar_elong": 2}[c] for c in angle_cols),
+            dash=tuple(
+                {"alpha": "solid", "elong": "solid", "lunar_elong": "dot"}[c]
+                for c in angle_cols
+            ),
             names=angle_cols,
             unit="deg",
             initially_hidden=tuple(
-                [False, True, True][:n]
+                {"alpha": False, "elong": True, "lunar_elong": True}[col]
+                for col in angle_cols
             ),
         )
 
     # Distances (right axis)
     dist_cols = tuple(c for c in ("r_hel", "r_obs") if c in df.columns)
     if dist_cols:
-        n = len(dist_cols)
         configs["dist"] = dict(
             cols=dist_cols,
             side="right",
             title="Distance [au]",
             color="blue",
             lw=2,
-            dash=tuple(["solid", "dot"][:n]),
+            dash=tuple({"r_hel": "solid", "r_obs": "dot"}[c] for c in dist_cols),
             names=dist_cols,
             unit="au",
         )
@@ -294,16 +325,15 @@ def _default_axis_configs(df):
     # Latitudes (right axis)
     lat_cols = tuple(c for c in ("dec", "gal_lat") if c in df.columns)
     if lat_cols:
-        n = len(lat_cols)
         configs["lat"] = dict(
             cols=lat_cols,
             side="right",
             title="Latitude [deg]",
             range=(-90, 90),
             color="#FFA15A",
-            lw=tuple([1, 1][:n]),
-            dash=tuple(["dot", "solid"][:n]),
-            names=tuple(["Dec", "Gal.Lat."][:n]),
+            lw=tuple({"dec": 1, "gal_lat": 1}[c] for c in lat_cols),
+            dash=tuple({"dec": "dot", "gal_lat": "solid"}[c] for c in lat_cols),
+            names=tuple({"dec": "Dec", "gal_lat": "Gal.Lat."}[c] for c in lat_cols),
             unit="deg",
         )
 
@@ -349,8 +379,8 @@ _DEFAULT_LAYOUT_KWARGS = dict(
 
 def _plot_from_df(eph_raw, eph_df, plot_path, *, compact):
     """Generate default interactive HTML plot from ephemeris DataFrame."""
-    from skyloc.plotutils.plot_ephem import plot_ephemeris_plotly
     from skyloc.ioutils.ephemeris import EPH_DTYPES_BASE
+    from skyloc.plotutils.plot_ephem import plot_ephemeris_plotly
 
     # Decompress if compact
     if compact:
@@ -374,31 +404,107 @@ def _plot_from_df(eph_raw, eph_df, plot_path, *, compact):
         times = Time(df["datetime_jd"].to_numpy(), format="jd", scale="utc")
     else:
         import numpy as np
+
         times = np.arange(len(df))
 
-    axis_configs = _default_axis_configs(df)
+    axis_configs = _build_axis_configs(df)
     shade_configs = _default_shade_configs(df)
 
-    if not axis_configs:
-        import numpy as np
-        for col in df.columns:
-            if np.issubdtype(df[col].dtype, np.number):
-                axis_configs[col] = dict(
-                    cols=(col,),
-                    side="left" if not axis_configs else "right",
-                    title=col,
-                )
-                if len(axis_configs) >= 5:
-                    break
-
-    plot_ephemeris_plotly(
+    fig = plot_ephemeris_plotly(
         times=times,
         dataframe=df,
         axis_configs=axis_configs,
         shade_configs=shade_configs if shade_configs else None,
-        output_html=plot_path,
         **_DEFAULT_LAYOUT_KWARGS,
     )
+    from skyloc.plotutils.plot_ephem import save_plotly_html
+
+    save_plotly_html(fig, plot_path)
+
+
+# Visible axes when no default axis applies; same count as the old fallback.
+_N_FALLBACK_VISIBLE_AXES = 5
+
+
+def _build_axis_configs(df: Any) -> dict:
+    """Default axes plus hidden axes for every other numeric column.
+
+    If no default axis applies (e.g. ``--quantities 3`` gives only rates), the
+    first few extra axes are shown so the saved plot is not empty.
+    """
+    from skyloc.plotutils.ephem_columns import build_extra_axis_configs
+
+    axis_configs = _default_axis_configs(df)
+    configured = tuple(
+        col for config in axis_configs.values() for col in config["cols"]
+    )
+    extra = build_extra_axis_configs(df, configured_columns=configured)
+    if not axis_configs:
+        for i, config in enumerate(list(extra.values())[:_N_FALLBACK_VISIBLE_AXES]):
+            config["initially_hidden"] = False
+            if i == 0:
+                config["side"] = "left"
+    axis_configs.update(extra)
+    return axis_configs
+
+
+def _preserve_horizons_columns(eph_raw: Any, eph_df: Any) -> Any:
+    """Copy raw Horizons fields into the normalized frame without overwriting it."""
+    from skyloc.jplhorizons import HORIZONS_RAW_TO_NORMALIZED
+
+    raw_frame = eph_raw.to_pandas()
+    result = eph_df.copy()
+    units = dict(result.attrs.get("ephem_column_units", {}))
+    descriptions = dict(result.attrs.get("ephem_column_descriptions", {}))
+    for column in ("racosdec_rate", "dec_rate"):
+        if column in result.columns:
+            units.setdefault(column, "arcsec/min")
+    raw_to_normalized = {
+        **HORIZONS_RAW_TO_NORMALIZED,
+        "elong": "elong",
+        "lunar_elong": "lunar_elong",
+    }
+    preserve_raw = {"RA_rate", "DEC_rate", "sunTargetPA", "alpha"}
+    for column in raw_frame.columns:
+        normalized_column = raw_to_normalized.get(column)
+        if normalized_column in result.columns and column not in preserve_raw:
+            continue
+        destination = column
+        if column in preserve_raw or destination in result.columns:
+            destination = f"horizons_{column}"
+        base_destination = destination
+        suffix = 2
+        while destination in result.columns:
+            destination = f"{base_destination}_{suffix}"
+            suffix += 1
+        result[destination] = raw_frame[column].array
+        raw_unit = getattr(eph_raw[column], "unit", None)
+        if raw_unit is not None:
+            units[destination] = str(raw_unit)
+        if column == "alpha" and destination == "horizons_alpha":
+            descriptions[destination] = (
+                "Raw Horizons alpha field; normalized alpha is derived from alpha_true."
+            )
+        elif destination != column:
+            descriptions[destination] = (
+                f"Raw Horizons field {column}; retained separately from normalized columns."
+            )
+    result.attrs.update(eph_df.attrs)
+    result.attrs["ephem_column_units"] = units
+    result.attrs["ephem_column_descriptions"] = descriptions
+    return result
+
+
+def _astropy_column_values(column: Any, unit: Any) -> Any:
+    """Convert an Astropy column to float values with masked rows as NaN."""
+    import numpy as np
+
+    mask = getattr(column, "mask", False)
+    converted = column.to(unit).value
+    values = np.ma.asarray(converted, dtype=float)
+    if np.ndim(mask):
+        values = np.ma.array(values, mask=mask)
+    return np.asarray(values.filled(np.nan), dtype=float)
 
 
 if __name__ == "__main__":

@@ -10,9 +10,13 @@ Requires the optional ``plotly`` dependency (``pip install plotly``).
 
 import json
 from collections.abc import Mapping, Sequence
+from html import escape
 from pathlib import Path
+from typing import Any
 
 import numpy as np
+
+from .ephem_columns import _unit_for, build_extra_axis_configs, numeric_column_values
 
 try:
     import plotly
@@ -23,6 +27,18 @@ except ImportError:
 
 
 __all__ = ["plot_ephemeris_plotly", "save_plotly_html"]
+
+
+def _json_for_script(value: Any) -> str:
+    """Serialize JSON without allowing user text to close an HTML script tag."""
+    return (
+        json.dumps(value)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
 
 
 def _require_plotly():
@@ -37,7 +53,7 @@ def _require_plotly():
 def plot_ephemeris_plotly(
     times,
     dataframe,
-    axis_configs,
+    axis_configs=None,
     shade_configs=None,
     use_webgl=True,
     show_xgrid=True,
@@ -54,6 +70,7 @@ def plot_ephemeris_plotly(
     fig_width=1200,
     fig_height=800,
     output_html=None,
+    include_extra_columns=True,
 ):
     """
     Create an interactive multi-axis ephemeris plot with dynamic axis selection.
@@ -65,7 +82,7 @@ def plot_ephemeris_plotly(
     dataframe
         Ephemeris table-like object with column access (e.g., Astropy Table or
         dict-like object).
-    axis_configs : dict or sequence of dict
+    axis_configs : dict or sequence of dict, optional
         Axis definitions. Each axis accepts keys such as:
 
         - ``cols`` or ``columns``: tuple/list of column names.
@@ -102,6 +119,11 @@ def plot_ephemeris_plotly(
                 side="right",
             ),
         )``
+
+        If ``None``, axes are built from numeric columns. Known overview
+        quantities (magnitude, distance, phase angle, and sky motion) start
+        visible; other quantities start hidden. If none are present, the
+        first discovered numeric quantity starts visible.
 
     shade_configs : dict or sequence of dict, optional
         Shading definitions. Each shade accepts keys such as:
@@ -182,6 +204,9 @@ def plot_ephemeris_plotly(
     output_html : str or pathlib.Path, optional
         If provided, the function automatically calls ``save_plotly_html`` with
         this path before returning the figure.
+    include_extra_columns : bool, optional
+        Append hidden axes for finite numeric columns not covered by the
+        supplied axis configuration. Defaults to ``True``.
 
     Notes
     -----
@@ -217,16 +242,32 @@ def plot_ephemeris_plotly(
             )
         return np.array(tin, dtype="datetime64[ns]")
 
-    def _col_has_finite(colname):
+    def _numeric_values(colname):
+        """Read configured columns as floats without discarding masked values."""
         if colname is None:
-            return False
-        if colname not in dataframe:
-            return False
-        y = np.asarray(dataframe[colname], dtype=float)
-        return np.isfinite(y).any()
+            return None
+        values = numeric_column_values(dataframe, colname)
+        if values is not None:
+            return values
+        # Explicit choices keep the existing support for boolean flags and
+        # numeric text. Automatic curve discovery uses the stricter helper.
+        try:
+            values = np.ma.asarray(dataframe[colname], dtype=float)
+        except (KeyError, IndexError, TypeError, ValueError):
+            return None
+        if values.ndim != 1:
+            return None
+        return np.asarray(values.filled(np.nan), dtype=float)
+
+    def _col_has_finite(colname):
+        y = _numeric_values(colname)
+        return y is not None and np.isfinite(y).any()
 
     def _get_y(colname):
-        return np.asarray(dataframe[colname], dtype=float)
+        values = _numeric_values(colname)
+        if values is None:
+            raise ValueError(f"Column {colname!r} is not numeric.")
+        return values
 
     def _as_tuple(value):
         if value is None:
@@ -409,6 +450,12 @@ def plot_ephemeris_plotly(
             traces.append(
                 dict(
                     col=cols[idx],
+                    unit=(
+                        _unit_for(dataframe, cols[idx])
+                        if unit_text in (None, "")
+                        else str(unit_text)
+                    ),
+                    auto_extra=bool(raw_cfg.get("_auto_extra", False)),
                     name=str(trace_name),
                     color=str(colors_full[idx]),
                     width=float(widths_full[idx]),
@@ -438,6 +485,7 @@ def plot_ephemeris_plotly(
             title_color=str(axis_title_color),
             tick_color=str(axis_tick_color),
             invert=axis_invert,
+            auto_extra=bool(raw_cfg.get("_auto_extra", False)),
             traces=traces,
         )
 
@@ -670,13 +718,105 @@ def plot_ephemeris_plotly(
     t = _times_to_datetime64(times)
     Trace = go.Scattergl if use_webgl else go.Scatter
 
-    if isinstance(axis_configs, Mapping):
-        axis_entries = list(axis_configs.items())
+    auto_axis_configs = axis_configs is None
+    if auto_axis_configs:
+        configured_axes = {}
+    elif isinstance(axis_configs, Mapping):
+        configured_axes = dict(axis_configs)
     elif isinstance(axis_configs, Sequence) and not isinstance(
         axis_configs, (str, bytes)
     ):
-        axis_entries = []
+        configured_axes = []
         for i, cfg in enumerate(axis_configs):
+            if not isinstance(cfg, Mapping):
+                raise TypeError(
+                    "axis_configs sequence entries must be mappings. "
+                    f"Entry {i} is {type(cfg)!r}."
+                )
+            configured_axes.append(dict(cfg))
+    else:
+        raise TypeError(
+            "axis_configs must be a mapping, sequence of mappings, or None."
+        )
+
+    configured_columns = []
+    configured_axis_items = (
+        configured_axes.items()
+        if isinstance(configured_axes, Mapping)
+        else enumerate(configured_axes)
+    )
+    for _, cfg in configured_axis_items:
+        if not isinstance(cfg, Mapping):
+            continue
+        configured_columns.extend(_as_tuple(_pick(cfg, "cols", "columns", default=())))
+
+    extra_axes = (
+        build_extra_axis_configs(dataframe, configured_columns=configured_columns)
+        if include_extra_columns
+        else {}
+    )
+    if auto_axis_configs:
+        configured_axes = {key: dict(value) for key, value in extra_axes.items()}
+        for config in configured_axes.values():
+            config["_auto_extra"] = True
+        overview_columns = {
+            "V",
+            "vmag",
+            "Tmag",
+            "r_hel",
+            "r_obs",
+            "r",
+            "delta",
+            "alpha_true",
+            "alpha",
+            "sky_motion",
+        }
+        overview_axes = [
+            config
+            for config in configured_axes.values()
+            if overview_columns.intersection(config.get("cols", ()))
+        ]
+        if overview_axes:
+            for config in overview_axes:
+                config["initially_hidden"] = False
+        elif configured_axes:
+            next(iter(configured_axes.values()))["initially_hidden"] = False
+    else:
+        configured_axes = (
+            dict(configured_axes)
+            if isinstance(configured_axes, Mapping)
+            else [dict(cfg) for cfg in configured_axes]
+        )
+        existing_axis_names = (
+            {str(key) for key in configured_axes}
+            if isinstance(configured_axes, Mapping)
+            else {
+                str(cfg.get("key", cfg.get("id", cfg.get("name", ""))))
+                for cfg in configured_axes
+            }
+        )
+        for key, cfg in extra_axes.items():
+            candidate_key = str(key)
+            suffix = 2
+            while candidate_key in existing_axis_names:
+                candidate_key = f"{key}_{suffix}"
+                suffix += 1
+            copied = dict(cfg)
+            copied["_auto_extra"] = True
+            existing_axis_names.add(candidate_key)
+            if isinstance(configured_axes, Mapping):
+                configured_axes[candidate_key] = copied
+            else:
+                copied["key"] = candidate_key
+                configured_axes.append(copied)
+
+    if isinstance(configured_axes, Mapping):
+        axis_entries = list(configured_axes.items())
+    elif isinstance(configured_axes, Sequence) and not isinstance(
+        configured_axes, (str, bytes)
+    ):
+        axis_entries = []
+        for i, cfg in enumerate(configured_axes):
             if not isinstance(cfg, Mapping):
                 raise TypeError(
                     "axis_configs sequence entries must be mappings. "
@@ -684,7 +824,7 @@ def plot_ephemeris_plotly(
                 )
             axis_name = cfg.get("key", cfg.get("id", cfg.get("name", f"axis{i + 1}")))
             axis_entries.append((axis_name, cfg))
-    else:
+    else:  # defensive; normalized above
         raise TypeError("axis_configs must be a mapping or sequence of mappings.")
 
     active_axes = []
@@ -698,10 +838,30 @@ def plot_ephemeris_plotly(
             "No plottable axes remain after filtering missing/non-finite columns."
         )
 
-    primary_idx = next(
-        (i for i, axis in enumerate(active_axes) if axis["side"] == "left"),
-        0,
+    has_visible_trace = any(
+        not trace["initially_hidden"]
+        for axis in active_axes
+        for trace in axis["traces"]
     )
+    has_curated_axis = any(not axis["auto_extra"] for axis in active_axes)
+    if not has_visible_trace and not has_curated_axis:
+        first_trace = active_axes[0]["traces"][0]
+        first_trace["initially_hidden"] = False
+
+    if auto_axis_configs:
+        primary_idx = next(
+            (
+                i
+                for i, axis in enumerate(active_axes)
+                if any(not trace["initially_hidden"] for trace in axis["traces"])
+            ),
+            0,
+        )
+    else:
+        primary_idx = next(
+            (i for i, axis in enumerate(active_axes) if axis["side"] == "left"),
+            0,
+        )
     if primary_idx != 0:
         active_axes.insert(0, active_axes.pop(primary_idx))
     active_axes[0]["side"] = "left"
@@ -722,6 +882,9 @@ def plot_ephemeris_plotly(
     min_pos = min(domain_right + 0.02, 0.99)
     prev_right_pos = min_pos - 0.03
     for i, axis in enumerate(right_axes):
+        if axis["auto_extra"]:
+            axis["position"] = domain_right
+            continue
         if axis["position"] is not None:
             pos = float(axis["position"])
         elif i < len(raw_right_positions):
@@ -748,6 +911,9 @@ def plot_ephemeris_plotly(
     max_left_pos = max(domain_left - 0.02, 0.0)
     prev_left_pos = max_left_pos + 0.03
     for i, axis in enumerate(left_axes):
+        if axis["auto_extra"]:
+            axis["position"] = domain_left
+            continue
         if axis["position"] is not None:
             pos = float(axis["position"])
         elif i < len(raw_left_positions):
@@ -776,6 +942,15 @@ def plot_ephemeris_plotly(
                     mode="lines",
                     name=trace_cfg["name"],
                     visible=trace_vis,
+                    showlegend=(
+                        not trace_cfg["auto_extra"] or not trace_cfg["initially_hidden"]
+                    ),
+                    meta={
+                        "column": str(trace_cfg["col"]),
+                        "unit": trace_cfg["unit"],
+                        "quantity_group": axis["label"],
+                        "auto_extra": trace_cfg["auto_extra"],
+                    },
                     line=dict(
                         color=trace_cfg["color"],
                         width=trace_cfg["width"],
@@ -928,6 +1103,7 @@ def plot_ephemeris_plotly(
     layout_updates = {}
     for i, axis in enumerate(active_axes):
         axis_layout = dict(
+            tickmode="auto",
             title=ytitle(axis["label"], axis["title_color"]),
             range=list(axis["range"]) if axis["range"] is not None else None,
             showgrid=axis["showgrid"],
@@ -953,6 +1129,8 @@ def plot_ephemeris_plotly(
                 anchor="free",
                 position=float(axis["position"]),
             )
+            if axis["auto_extra"]:
+                axis_layout.update(autoshift=True, automargin=True)
 
         layout_updates[axis["layout_key"]] = axis_layout
 
@@ -1006,20 +1184,20 @@ def plot_ephemeris_plotly(
     t_ns = [int(v) for v in np.array(t, dtype="datetime64[ns]").astype("int64")]
 
     all_numeric_cols = []
-    _iter_cols = (
-        dataframe.columns if hasattr(dataframe, "columns") else dataframe.keys()
+    _iter_cols = getattr(
+        dataframe,
+        "columns",
+        getattr(dataframe, "colnames", None),
     )
+    if _iter_cols is None:
+        _iter_cols = dataframe.keys()
     for cname in _iter_cols:
-        try:
-            arr = np.asarray(dataframe[cname], dtype=float)
-            if np.isfinite(arr).any():
-                all_numeric_cols.append(str(cname))
-                if cname not in shade_col_data:
-                    shade_col_data[cname] = [
-                        float(v) if np.isfinite(v) else None for v in arr
-                    ]
-        except (TypeError, ValueError):
+        arr = numeric_column_values(dataframe, cname)
+        if arr is None or not np.isfinite(arr).any():
             continue
+        all_numeric_cols.append(str(cname))
+        if cname not in shade_col_data:
+            shade_col_data[cname] = [float(v) if np.isfinite(v) else None for v in arr]
 
     existing_meta = fig.layout.meta if fig.layout.meta is not None else {}
     if not isinstance(existing_meta, dict):
@@ -1048,6 +1226,7 @@ def save_plotly_html(
     add_axis_controls=True,
     add_layout_controls=True,
     add_shade_controls=True,
+    add_quantity_controls=True,
 ):
     """
     Save Plotly figure as standalone HTML with optional interactive controls.
@@ -1075,6 +1254,8 @@ def save_plotly_html(
         Include per-shade-band controls (enabled, column, range, fill
         color, opacity, hatch pattern). Requires that shade metadata was
         embedded by ``plot_ephemeris_plotly``.
+    add_quantity_controls : bool, optional
+        Include the searchable quantity visibility panel.
     add_layout_controls : bool, optional
         Include layout-level controls (legend font size, axis font size,
         x-axis grid toggle).
@@ -1088,17 +1269,70 @@ def save_plotly_html(
     ------
     ImportError
         If Plotly is not installed.
+
+    Notes
+    -----
+    Y axes with no explicit tick mode or tick settings use ``tickmode="auto"``
+    in the exported copy. Explicit axis or template tick choices are retained,
+    and the input figure is not modified.
     """
     _require_plotly()
     path = Path(path)
+    html_fig = go.Figure(fig)
+    html_fig.update_layout(autosize=True, width=None)
+    fig_json = html_fig.to_plotly_json()
+    layout_json = fig_json.get("layout", {})
+    template_layout = (
+        layout_json.get("template", {}).get("layout", {})
+        if isinstance(layout_json, Mapping)
+        and isinstance(layout_json.get("template"), Mapping)
+        else {}
+    )
+    axis_updates = {}
+    y_axis_keys = {
+        key
+        for key in layout_json
+        if key == "yaxis" or (key.startswith("yaxis") and key[5:].isdigit())
+    }
+    for trace in fig_json.get("data", []):
+        axis_id = trace.get("yaxis", "y")
+        if axis_id == "y" or (axis_id.startswith("y") and axis_id[1:].isdigit()):
+            y_axis_keys.add("yaxis" if axis_id == "y" else f"yaxis{axis_id[1:]}")
+    template_yaxis = template_layout.get("yaxis", {})
+    if not isinstance(template_yaxis, Mapping):
+        template_yaxis = {}
+    for axis_key in sorted(y_axis_keys, key=lambda key: int(key[5:] or "1")):
+        axis = layout_json.get(axis_key, {})
+        if not isinstance(axis, Mapping):
+            continue
+        template_axis = template_layout.get(axis_key, {})
+        if not isinstance(template_axis, Mapping):
+            template_axis = {}
+        inherited_template = dict(template_yaxis)
+        inherited_template.update(template_axis)
+        if "tickmode" in axis:
+            continue
+        tick_intent = ("dtick", "tick0", "tickvals")
+        if any(key in axis for key in tick_intent):
+            continue
+        if "tickmode" in inherited_template or any(
+            key in inherited_template for key in tick_intent
+        ):
+            continue
+        axis_updates[axis_key] = {"tickmode": "auto"}
+    if axis_updates:
+        for axis_key, update in axis_updates.items():
+            layout_json.setdefault(axis_key, {}).update(update)
+        html_fig.update_layout(axis_updates)
 
     if (
         not add_trace_controls
         and not add_axis_controls
         and not add_layout_controls
         and not add_shade_controls
+        and not add_quantity_controls
     ):
-        fig.write_html(
+        html_fig.write_html(
             path,
             include_plotlyjs=(True if standalone else "cdn"),
             full_html=True,
@@ -1110,7 +1344,6 @@ def save_plotly_html(
         )
         return path
 
-    fig_json = fig.to_plotly_json()
     div_id = "plotly-ephem-fig"
 
     def _axis_sort_key(axis_id):
@@ -1261,6 +1494,16 @@ def save_plotly_html(
             seen_axes.add(axis_id)
 
     axis_controls.sort(key=lambda item: _axis_sort_key(item["axis_id"]))
+    for axis in axis_controls:
+        specification = layout.get(axis["layout_key"], {})
+        axis["movable"] = True
+        axis["scale_type"] = specification.get("type", "linear")
+        axis_range = specification.get("range")
+        axis["reversed"] = specification.get("autorange") == "reversed" or (
+            isinstance(axis_range, (list, tuple))
+            and len(axis_range) == 2
+            and axis_range[0] > axis_range[1]
+        )
 
     legend_font_size = 14
     label_font_size = 14
@@ -1278,6 +1521,8 @@ def save_plotly_html(
                 label_font_size = y_tick_font.get("size")
 
     # Build trace metadata
+    from astropy import units as u
+
     trace_controls = []
     for i, tr in enumerate(fig_json["data"]):
         line = tr.get("line", {})
@@ -1288,10 +1533,41 @@ def save_plotly_html(
         if visible == "legendonly":
             visible = False
 
+        trace_meta = tr.get("meta", {})
+        trace_unit = trace_meta.get("unit") if isinstance(trace_meta, Mapping) else None
+        try:
+            unit_key = u.Unit(trace_unit).to_string() if trace_unit else None
+        except (TypeError, ValueError):
+            unit_key = None
+
         trace_controls.append(
             {
                 "index": i,
                 "name": name,
+                "column": (
+                    tr.get("meta", {}).get("column", name)
+                    if isinstance(tr.get("meta"), Mapping)
+                    else name
+                ),
+                "unit": (
+                    tr.get("meta", {}).get("unit")
+                    if isinstance(tr.get("meta"), Mapping)
+                    else None
+                ),
+                "group": (
+                    tr.get("meta", {}).get("quantity_group", axis_id)
+                    if isinstance(tr.get("meta"), Mapping)
+                    else axis_id
+                ),
+                "autoExtra": (
+                    bool(tr.get("meta", {}).get("auto_extra", False))
+                    if isinstance(tr.get("meta"), Mapping)
+                    else False
+                ),
+                "showlegend": tr.get("showlegend", True) is not False,
+                "unitKey": unit_key or None,
+                "defaultAxis": axis_id,
+                "defaultVisible": bool(visible),
                 "axis": axis_id,
                 "visible": bool(visible),
                 "color": line.get("color", "#000000"),
@@ -1301,7 +1577,7 @@ def save_plotly_html(
         )
 
     plot_html = pio.to_html(
-        fig,
+        html_fig,
         include_plotlyjs=(True if standalone else "cdn"),
         full_html=False,
         div_id=div_id,
@@ -1312,11 +1588,20 @@ def save_plotly_html(
         },
     )
 
+    axis_editor_script = ""
+    if add_axis_controls:
+        axis_editor_source = (
+            Path(__file__)
+            .with_name("ephem_axis_controls.js")
+            .read_text(encoding="utf-8")
+        )
+        axis_editor_script = "<script>\n" + axis_editor_source + "\n</script>"
+
     html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>{title}</title>
+<title>{escape(str(title))}</title>
 <style>
   body {{
     font-family: Arial, sans-serif;
@@ -1346,6 +1631,7 @@ def save_plotly_html(
     min-width: 0;
     position: relative;
   }}
+  .plot-wrapper .plotly-graph-div {{ width: 100% !important; }}
   .resize-handle {{
     position: absolute;
     right: 0;
@@ -1435,50 +1721,85 @@ def save_plotly_html(
   .splitter:hover, .splitter.active {{
     background: #999;
   }}
+  .quantity-toolbar {{ display: flex; gap: 6px; align-items: center; }}
+  .quantity-toolbar input {{ min-width: 0; }}
+  .quantity-group {{ margin: 8px 0; }}
+  .quantity-group-title {{ font-weight: bold; margin: 6px 0 3px; }}
+  .quantity-item {{ display: flex; gap: 6px; align-items: baseline; margin: 3px 0; }}
+  .quantity-column {{ color: #666; font-size: 12px; }}
+  @media (max-width: 760px) {{
+    .container {{ flex-direction: column; }}
+    .controls {{ width: 100%; min-width: 0; max-height: 45vh; }}
+    .splitter {{ width: 100%; height: 6px; cursor: row-resize; }}
+    .plot-wrapper {{ width: 100%; min-height: 420px; }}
+  }}
 </style>
 </head>
 <body>
 <div class="container">
   <div class="controls">
-    {"<details open><summary>Layout</summary><div class='small'>Adjust legend and label font sizes.</div><div id='layout-controls'></div></details>" if add_layout_controls else ""}
-    {"<details open><summary>Axes</summary><div class='small'>Toggle y-axes, y-grid, positions, ranges.</div><div id='axis-controls'></div></details>" if add_axis_controls else ""}
+    {"<details open><summary>Quantities</summary><div class='small'><span id='quantity-count'></span> selected. Search by column, legend name, or axis.</div><div class='quantity-toolbar'><input id='quantity-search' type='search' placeholder='Search quantities'><button id='quantity-restore' type='button'>Restore defaults</button></div><div id='quantity-controls'></div></details>" if add_quantity_controls else ""}
+    {"<details><summary>Layout</summary><div class='small'>Adjust legend and label font sizes.</div><div id='layout-controls'></div></details>" if add_layout_controls else ""}
+    {"<details><summary>Axes</summary><div class='small'>Toggle y-axes, y-grid, positions, ranges.</div><div id='axis-controls'></div></details>" if add_axis_controls else ""}
 {"<details><summary>Style</summary><div class='small'>Visibility, color, width, dash.</div><div id='trace-controls'></div></details>" if add_trace_controls else ""}
     {"<details><summary>Shades</summary><div class='small'>Toggle shading, column, range, color, opacity, hatch.</div><div id='shade-controls'></div></details>" if add_shade_controls else ""}
     {"<details><summary>Date Shades</summary><div class='small'>Toggle active region or thin line highlight by dates.</div><div id='date-shade-controls'></div></details>" if add_shade_controls else ""}
   </div>
   <div class="splitter" id="sidebar-splitter"></div>
   <div class="plot-wrapper">
+    {"<div id='axis-editor-host'></div>" if add_axis_controls else ""}
     {plot_html}
     <div class="resize-handle" id="resize-handle"></div>
   </div>
 </div>
 
 <script>
-const TRACE = {json.dumps(trace_controls)};
-const AXES = {json.dumps(axis_controls)};
-const X_AXIS = {json.dumps(x_axis_control)};
+const TRACE = {_json_for_script(trace_controls)};
+const AXES = {_json_for_script(axis_controls)};
+const X_AXIS = {_json_for_script(x_axis_control)};
 const PLOT_ID = "{div_id}";
+let axisEditor = null;
 const ADD_TRACE_CONTROLS = {str(bool(add_trace_controls)).lower()};
+const ADD_QUANTITY_CONTROLS = {str(bool(add_quantity_controls)).lower()};
 const ADD_AXIS_CONTROLS = {str(bool(add_axis_controls)).lower()};
 const ADD_LAYOUT_CONTROLS = {str(bool(add_layout_controls)).lower()};
 const ADD_SHADE_CONTROLS = {str(bool(add_shade_controls)).lower()};
 const DEFAULT_LEGEND_FONT_SIZE = {json.dumps(legend_font_size)};
 const DEFAULT_LABEL_FONT_SIZE = {json.dumps(label_font_size)};
-const SHADE_BANDS = {json.dumps(shade_bands_js)};
-const SHADE_COLUMNS = {json.dumps(shade_columns_js)};
-const SHADE_COL_NAMES = {json.dumps(shade_col_names_js)};
-const SHADE_TIME_NS = {json.dumps(shade_time_ns_js)};
+const SHADE_BANDS = {_json_for_script(shade_bands_js)};
+const SHADE_COLUMNS = {_json_for_script(shade_columns_js)};
+const SHADE_COL_NAMES = {_json_for_script(shade_col_names_js)};
+const SHADE_TIME_NS = {_json_for_script(shade_time_ns_js)};
 
 function restyleTrace(i, prop, val) {{
 const plot = document.getElementById(PLOT_ID);
 const update = {{}};
 update[prop] = val;
+const traceInfo = TRACE.find(t => t.index === i);
+if (prop === "visible" && traceInfo && traceInfo.autoExtra) update.showlegend = !!val;
 const result = Plotly.restyle(plot, update, [i]);
 if (prop === "visible") {{
 setTraceVisibleState(i, val);
 syncAxisVisibilityFromTraces();
 }}
 return result;
+}}
+
+function restyleTraceVisibility(indices, values) {{
+  if (indices.length === 0) return;
+  const plot = document.getElementById(PLOT_ID);
+  const showlegend = indices.map((traceIndex, i) => {{
+    const traceInfo = TRACE.find(t => t.index === traceIndex);
+    const visible = Array.isArray(values) ? values[i] : values;
+    return traceInfo && traceInfo.autoExtra
+      ? traceVisible(visible)
+      : !!(traceInfo && traceInfo.showlegend);
+  }});
+  TRACE.forEach(traceInfo => {{
+    const index = indices.indexOf(traceInfo.index);
+    if (index >= 0) setTraceVisibleState(traceInfo.index, Array.isArray(values) ? values[index] : values);
+  }});
+  return Plotly.restyle(plot, {{visible: values, showlegend: showlegend}}, indices);
 }}
 
 function setTraceControlBlockAxisState(axisId, axisVisible) {{
@@ -1499,6 +1820,10 @@ traceInfo.visible = traceVisible(visibleValue);
 if (traceInfo._visibleInput) {{
 traceInfo._visibleInput.checked = traceInfo.visible;
 }}
+if (traceInfo._quantityInput) {{
+traceInfo._quantityInput.checked = traceInfo.visible;
+}}
+updateQuantityCount();
 }}
 
 function setAxisLayoutVisible(axisInfo, axisVisible, update) {{
@@ -1519,11 +1844,86 @@ setAxisLayoutVisible(axis, axisVisible, update);
 if (Object.keys(update).length > 0) {{
 relayout(update);
 }}
+updateQuantityCount();
+if (typeof axisEditor !== "undefined" && axisEditor) axisEditor.refresh();
+}}
+
+function updateQuantityCount() {{
+  if (!ADD_QUANTITY_CONTROLS) return;
+  const count = document.getElementById("quantity-count");
+  if (!count) return;
+  const selected = TRACE.filter(t => t.visible).length;
+  count.textContent = selected + " / " + TRACE.length;
+}}
+
+function buildQuantityControls() {{
+  if (!ADD_QUANTITY_CONTROLS) return;
+  const container = document.getElementById("quantity-controls");
+  const search = document.getElementById("quantity-search");
+  const restore = document.getElementById("quantity-restore");
+  if (!container || !search || !restore) return;
+  container.replaceChildren();
+
+  const groups = new Map();
+  TRACE.forEach(t => {{
+    if (!groups.has(t.axis)) groups.set(t.axis, []);
+    groups.get(t.axis).push(t);
+  }});
+  groups.forEach((traces, axisId) => {{
+    const axis = AXES.find(a => a.axis_id === axisId);
+    const label = axis ? axis.label : axisId;
+    const group = document.createElement("div");
+    group.className = "quantity-group";
+    const heading = document.createElement("div");
+    heading.className = "quantity-group-title";
+    heading.textContent = label;
+    group.appendChild(heading);
+    traces.forEach(t => {{
+      const row = document.createElement("label");
+      row.className = "quantity-item";
+      row.dataset.search = [t.column, t.name, label, t.group].join(" ").toLowerCase();
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = !!t.visible;
+      t._quantityInput = checkbox;
+      checkbox.addEventListener("change", () => {{
+        restyleTrace(t.index, "visible", checkbox.checked);
+      }});
+      const name = document.createElement("span");
+      name.textContent = t.name;
+      row.appendChild(checkbox);
+      row.appendChild(name);
+      const column = document.createElement("span");
+      column.className = "quantity-column";
+      column.textContent = t.column + (t.unit ? " [" + t.unit + "]" : "");
+      row.appendChild(column);
+      group.appendChild(row);
+    }});
+    container.appendChild(group);
+  }});
+
+  search.oninput = () => {{
+    const query = search.value.trim().toLowerCase();
+    container.querySelectorAll(".quantity-item").forEach(row => {{
+      row.style.display = row.dataset.search.includes(query) ? "" : "none";
+    }});
+    container.querySelectorAll(".quantity-group").forEach(group => {{
+      const hasMatch = Array.from(group.querySelectorAll(".quantity-item"))
+        .some(row => row.style.display !== "none");
+      group.style.display = hasMatch ? "" : "none";
+    }});
+  }};
+
+  restore.onclick = () => {{
+    restoreQuantityDefaults();
+  }};
+  search.oninput();
+  updateQuantityCount();
 }}
 
 function relayout(update) {{
   const plot = document.getElementById(PLOT_ID);
-  Plotly.relayout(plot, update);
+  return Plotly.relayout(plot, update);
 }}
 
 function normalizeColor(c) {{
@@ -1571,21 +1971,20 @@ function makeControlRow(labelText, inputEl) {{
 function toggleAxis(axis, state) {{
 const axisInfo = AXES.find(a => a.axis_id === axis);
 if (!axisInfo) return;
-const layoutUpdate = {{}};
-setAxisLayoutVisible(axisInfo, !!state, layoutUpdate);
-relayout(layoutUpdate);
-
-TRACE.forEach(t => {{
-if (t.axis === axis) {{
-setTraceVisibleState(t.index, !!state);
-const plot = document.getElementById(PLOT_ID);
-Plotly.restyle(plot, {{ visible: state }}, [t.index]);
-}}
-}});
+const indices = TRACE.filter(t => t.axis === axis).map(t => t.index);
+restyleTraceVisibility(indices, !!state);
 syncAxisVisibilityFromTraces();
 }}
 
+function restoreQuantityDefaults() {{
+  const indices = TRACE.map(t => t.index);
+  const values = TRACE.map(t => t.defaultVisible);
+  restyleTraceVisibility(indices, values);
+  syncAxisVisibilityFromTraces();
+}}
+
 function setAxisPosition(axisId, rawPos) {{
+  if (axisEditor) return axisEditor.moveAxis(axisId, rawPos);
   const axisInfo = AXES.find(a => a.axis_id === axisId);
   if (!axisInfo || !axisInfo.movable) return;
 
@@ -1597,6 +1996,8 @@ function setAxisPosition(axisId, rawPos) {{
   const update = {{}};
   update[axisInfo.layout_key + ".position"] = bounded;
   update[axisInfo.layout_key + ".anchor"] = "free";
+  update[axisInfo.layout_key + ".autoshift"] = false;
+  update[axisInfo.layout_key + ".shift"] = 0;
   relayout(update);
 }}
 
@@ -1744,10 +2145,12 @@ function buildAxisControls() {{
 
   const div = document.getElementById("axis-controls");
   if (!div) return;
+  div.replaceChildren();
 
   AXES.forEach(axis => {{
-    const block = document.createElement("div");
+    const block = document.createElement("details");
     block.className = "axis-block";
+    axis._block = block;
 
     const row = document.createElement("div");
     row.className = "row";
@@ -1762,10 +2165,13 @@ function buildAxisControls() {{
 
     const label = document.createElement("label");
     label.textContent = axis.label + " (" + axis.axis_id + ", " + axis.side + ")";
+    axis._labelElement = label;
 
     row.appendChild(chk);
     row.appendChild(label);
-    block.appendChild(row);
+    const summary = document.createElement("summary");
+    summary.appendChild(row);
+    block.appendChild(summary);
 
     if (axis.movable) {{
       const posInput = document.createElement("input");
@@ -1773,10 +2179,11 @@ function buildAxisControls() {{
       posInput.min = "0";
       posInput.max = "1";
       posInput.step = "0.01";
+      axis._positionInput = posInput;
       if (axis.position !== null && axis.position !== undefined) {{
         posInput.value = axis.position;
       }}
-      posInput.addEventListener("input", () => {{
+      posInput.addEventListener("change", () => {{
         setAxisPosition(axis.axis_id, posInput.value);
       }});
       block.appendChild(makeControlRow("position", posInput));
@@ -2122,7 +2529,9 @@ function refreshShades() {{
     }}
   }});
 
-  relayout({{shapes: shapes}});
+  // Rebuild axis references after shapes are removed or replaced.
+  const plot = document.getElementById(PLOT_ID);
+  return relayout({{shapes: shapes}}).then(() => Plotly.redraw(plot));
 }}
 
 function renderDateShadeControls() {{
@@ -2337,6 +2746,7 @@ function buildShadeControls() {{
 
 buildLayoutControls();
 buildAxisControls();
+buildQuantityControls();
 buildTraceControls();
 buildShadeControls();
 renderDateShadeControls();
@@ -2442,6 +2852,7 @@ if (_plotEl) {{
   }});
 }})();
 </script>
+{axis_editor_script}
 </body>
 </html>
 """

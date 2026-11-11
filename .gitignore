@@ -8,7 +8,7 @@ src/**/tests*/**/*
 
 src/skyloc/kernels/de*.bsp
 src/skyloc/kernels/*.mk
-# planetary bsps before SPKMERGE
+# locally supplied SPKs: planetary bsps before SPKMERGE and the merged output
 src/skyloc/kernels/jup*.bsp
 src/skyloc/kernels/mar*.bsp
 src/skyloc/kernels/nep*.bsp

@@ -49,7 +49,7 @@ def ephem2plotly_cli(input_file, output, width, height, title, no_webgl):
         from astropy.time import Time
 
         from skyloc.ioutils.ephemeris import parse_compact_ephem
-        from skyloc.plotutils.plot_ephem import plot_ephemeris_plotly
+        from skyloc.plotutils.plot_ephem import plot_ephemeris_plotly, save_plotly_html
     except ImportError as exc:
         click.echo(f"Error: missing dependency: {exc}", err=True)
         sys.exit(1)
@@ -92,15 +92,15 @@ def ephem2plotly_cli(input_file, output, width, height, title, no_webgl):
 
     # ---- plot ----
     try:
-        plot_ephemeris_plotly(
+        fig = plot_ephemeris_plotly(
             times=times,
             dataframe=df,
             axis_configs=axis_configs,
             use_webgl=not no_webgl,
             fig_width=width,
             fig_height=height,
-            output_html=output,
         )
+        save_plotly_html(fig, output, title=title)
     except Exception as exc:
         click.echo(f"Error generating plot: {exc}", err=True)
         sys.exit(1)
@@ -114,7 +114,7 @@ def _build_default_axis_configs(df):
     Returns a dict suitable for ``plot_ephemeris_plotly(axis_configs=...)``.
     Only includes axes whose columns exist in *df*.
     """
-    import numpy as np
+    from skyloc.plotutils.ephem_columns import build_extra_axis_configs
 
     configs = {}
 
@@ -133,9 +133,9 @@ def _build_default_axis_configs(df):
             cols=r_cols,
             side="right",
             title="Distance [AU]",
-            color=("#2ca02c", "#ff7f0e")[: len(r_cols)],
-            dash=("solid", "dot")[: len(r_cols)],
-            names=("r_hel", "r_obs")[: len(r_cols)],
+            color=tuple({"r_hel": "#2ca02c", "r_obs": "#ff7f0e"}[c] for c in r_cols),
+            dash=tuple({"r_hel": "solid", "r_obs": "dot"}[c] for c in r_cols),
+            names=r_cols,
         )
 
     if "alpha" in df.columns:
@@ -152,8 +152,13 @@ def _build_default_axis_configs(df):
             cols=rate_cols,
             side="right",
             title='Rate ["/min]',
-            color=("#e377c2", "#bcbd22")[: len(rate_cols)],
-            dash=("solid", "dot")[: len(rate_cols)],
+            color=tuple(
+                {"racosdec_rate": "#e377c2", "dec_rate": "#bcbd22"}[c]
+                for c in rate_cols
+            ),
+            dash=tuple(
+                {"racosdec_rate": "solid", "dec_rate": "dot"}[c] for c in rate_cols
+            ),
             names=rate_cols,
             initially_hidden=True,
         )
@@ -174,8 +179,24 @@ def _build_default_axis_configs(df):
             cols=longitude_cols,
             side="right",
             title="Longitude [deg]",
-            color=("#8c564b", "#393b79", "#637939", "#5254a3")[: len(longitude_cols)],
-            dash=("solid", "dot", "dash", "dashdot")[: len(longitude_cols)],
+            color=tuple(
+                dict(
+                    zip(
+                        ("ra", "hel_ecl_lon", "obs_ecl_lon", "glx_lon"),
+                        ("#8c564b", "#393b79", "#637939", "#5254a3"),
+                    )
+                )[c]
+                for c in longitude_cols
+            ),
+            dash=tuple(
+                dict(
+                    zip(
+                        ("ra", "hel_ecl_lon", "obs_ecl_lon", "glx_lon"),
+                        ("solid", "dot", "dash", "dashdot"),
+                    )
+                )[c]
+                for c in longitude_cols
+            ),
             names=longitude_cols,
             unit="deg",
             initially_hidden=True,
@@ -189,8 +210,24 @@ def _build_default_axis_configs(df):
             cols=latitude_cols,
             side="right",
             title="Latitude [deg]",
-            color=("#1f77b4", "#393b79", "#637939", "#8ca252")[: len(latitude_cols)],
-            dash=("solid", "dot", "dash", "dashdot")[: len(latitude_cols)],
+            color=tuple(
+                dict(
+                    zip(
+                        ("dec", "hel_ecl_lat", "obs_ecl_lat", "glx_lat"),
+                        ("#1f77b4", "#393b79", "#637939", "#8ca252"),
+                    )
+                )[c]
+                for c in latitude_cols
+            ),
+            dash=tuple(
+                dict(
+                    zip(
+                        ("dec", "hel_ecl_lat", "obs_ecl_lat", "glx_lat"),
+                        ("solid", "dot", "dash", "dashdot"),
+                    )
+                )[c]
+                for c in latitude_cols
+            ),
             names=latitude_cols,
             unit="deg",
             range=(-90, 90),
@@ -203,8 +240,13 @@ def _build_default_axis_configs(df):
             cols=sublat_cols,
             side="right",
             title="Sub-point lat [deg]",
-            color=("#e6ab02", "#7570b3")[: len(sublat_cols)],
-            dash=("solid", "dot")[: len(sublat_cols)],
+            color=tuple(
+                {"subsol_lat": "#e6ab02", "subobs_lat": "#7570b3"}[c]
+                for c in sublat_cols
+            ),
+            dash=tuple(
+                {"subsol_lat": "solid", "subobs_lat": "dot"}[c] for c in sublat_cols
+            ),
             names=sublat_cols,
             unit="deg",
             initially_hidden=True,
@@ -216,25 +258,20 @@ def _build_default_axis_configs(df):
             cols=sublon_cols,
             side="right",
             title="Sub-point lon [deg]",
-            color=("#e6ab02", "#7570b3")[: len(sublon_cols)],
-            dash=("solid", "dot")[: len(sublon_cols)],
+            color=tuple(
+                {"subsol_lon": "#e6ab02", "subobs_lon": "#7570b3"}[c]
+                for c in sublon_cols
+            ),
+            dash=tuple(
+                {"subsol_lon": "solid", "subobs_lon": "dot"}[c] for c in sublon_cols
+            ),
             names=sublon_cols,
             unit="deg",
             initially_hidden=True,
         )
 
-    # Fallback: if nothing matched, grab first few numeric columns
-    if not configs:
-        for col in df.columns:
-            if np.issubdtype(df[col].dtype, np.number):
-                configs[col] = dict(
-                    cols=(col,),
-                    side="left" if not configs else "right",
-                    title=col,
-                )
-                if len(configs) >= 5:
-                    break
-
+    configured = tuple(col for config in configs.values() for col in config["cols"])
+    configs.update(build_extra_axis_configs(df, configured_columns=configured))
     return configs
 
 

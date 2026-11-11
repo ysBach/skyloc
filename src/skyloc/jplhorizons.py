@@ -26,6 +26,31 @@ def iterator(it):
         return it
 
 
+# Raw Horizons ephemeris column -> skyloc normalized column name.
+HORIZONS_RAW_TO_NORMALIZED = {
+    "datetime_jd": "jd_utc",
+    "RA": "ra",
+    "DEC": "dec",
+    "alpha_true": "alpha",
+    "RA_rate": "racosdec_rate",
+    "DEC_rate": "dec_rate",
+    "r": "r_hel",
+    "delta": "r_obs",
+    "EclLon": "hel_ecl_lon",
+    "EclLat": "hel_ecl_lat",
+    "ObsEclLon": "obs_ecl_lon",
+    "ObsEclLat": "obs_ecl_lat",
+    "GlxLon": "glx_lon",
+    "GlxLat": "glx_lat",
+    "V": "vmag",
+    "Tmag": "Tmag",
+    "Nmag": "Nmag",
+    "Sky_motion": "sky_motion",
+    "Sky_mot_PA": "sky_motion_pa",
+    "sunTargetPA": "sun_target_pa",
+}
+
+
 def _wrap_pm180_deg(angle):
     """Wrap angle(s) in degrees to the [-180, 180) range."""
     return (angle + 180.0) % 360.0 - 180.0
@@ -33,35 +58,15 @@ def _wrap_pm180_deg(angle):
 
 def _horizons_ephemerides_to_compare(eph):
     """Convert a Horizons ephemerides table to skyloc's comparison schema."""
-    colmaps = {
-        "datetime_jd": "jd_utc",
-        "RA": "ra",
-        "DEC": "dec",
-        "alpha_true": "alpha",
-        "RA_rate": "racosdec_rate",
-        "DEC_rate": "dec_rate",
-        "r": "r_hel",
-        "delta": "r_obs",
-        "EclLon": "hel_ecl_lon",
-        "EclLat": "hel_ecl_lat",
-        "ObsEclLon": "obs_ecl_lon",
-        "ObsEclLat": "obs_ecl_lat",
-        "GlxLon": "glx_lon",
-        "GlxLat": "glx_lat",
-        "V": "vmag",
-        "Tmag": "Tmag",
-        "Nmag": "Nmag",
-        "Sky_motion": "sky_motion",
-        "Sky_mot_PA": "sky_motion_pa",
-        "sunTargetPA": "sun_target_pa",
-    }
+    colmaps = HORIZONS_RAW_TO_NORMALIZED
     eph2compare = eph.to_pandas()
     eph2compare = eph2compare.loc[
         :, eph2compare.columns.isin(["datetime_jd"] + list(colmaps.keys()))
     ]
     eph2compare = eph2compare.rename(columns=colmaps)
-    eph2compare["racosdec_rate"] /= 60  # arcsec/h to arcsec/min
-    eph2compare["dec_rate"] /= 60  # arcsec/h to arcsec/min
+    for rate_column in ("racosdec_rate", "dec_rate"):
+        if rate_column in eph2compare.columns:
+            eph2compare[rate_column] /= 60  # arcsec/h to arcsec/min
 
     if "sun_target_pa" in eph2compare.columns:
         # Horizons delivers sunTargetPA in [0, 360). Wrap to [-180, 180) to

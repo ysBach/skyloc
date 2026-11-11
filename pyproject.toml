@@ -10,7 +10,7 @@ build-backend = "setuptools.build_meta"
 name = "skyloc"
 dynamic = ["version"]
 authors = [
-    { name = "ysBach", email = "ysbach93@gmail.com" },
+    { name = "ysBach", email = "ysbach20766@gmail.com" },
 ]
 description = "Convenience tools related to Solar System Objects (SSO) locator (e.g., apparent position and movements) for general purposes."
 readme = "README.md"
@@ -40,7 +40,7 @@ kete = [
 ]
 full = [
     "skyloc[kete]",
-    "plotly",
+    "plotly>=5.12",
     "matplotlib",
     "ipywidgets>=8,<9",
     "anywidget>=0.9,<1",
@@ -64,7 +64,7 @@ ephem2plotly = "skyloc.cli.plot_ephem:ephem2plotly_cli"
 version_file = "src/skyloc/_version.py"
 
 [tool.setuptools.package-data]
-skyloc = ["data/*.parquet", "data/*.json", "data/*.md"]
+skyloc = ["data/*.parquet", "data/*.json", "data/*.md", "plotutils/*.js"]
 
 [project.urls]
 Homepage = "https://github.com/ysBach/skyloc"
