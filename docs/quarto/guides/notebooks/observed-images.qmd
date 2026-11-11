@@ -1,0 +1,31 @@
+---
+title: "Locate SSOs in observed images"
+description: "Full example comparing three speed and accuracy choices for ground-station FITS images."
+---
+
+Use this when you have one or more ground-station FITS images and need to
+compare fast and refined SSO localization.
+
+::: {.callout-warning}
+This is a static archive. It does not download SBDB data, read local FITS
+files, or run `kete` propagation during a site build. The plotted image and
+tables are saved notebook outputs from a prior environment.
+:::
+
+# Workflow in the source
+
+The notebook constructs `sloc.FOVCollection` objects from image WCS and an
+observatory position, then compares a fast single pass, a higher-accuracy
+pass, and `sloc.locator_twice`. It finishes with an ephemeris table, an
+image overlay, and a `sloc.FastTanSipWCS` timing comparison.
+
+# Source and current API
+
+Download the [original notebook](https://github.com/ysBach/skyloc/raw/refs/heads/main/docs/01-SNU-SOLO_SRO.ipynb).
+The inline view omits stderr log lines, including catalog size and
+propagation/FOV counts. Read the [complete saved run (optional)](../../notebooks/01-SNU-SOLO_SRO.html)
+for those results and timestamps.
+Review the [external-data guide](../external-data.qmd) and
+[SSOLocator API](../../api/core.SSOLocator.qmd) before adapting it.
+
+{{< embed ../../notebooks/01-SNU-SOLO_SRO.ipynb echo=true >}}

@@ -1,0 +1,33 @@
+---
+title: "Guides"
+---
+
+| Guide | Inputs | Runs during site builds? |
+|---|---|---|
+| [Quickstart](../quickstart.qmd) | Bundled spectra and synthetic arrays | Yes |
+| [Command-line tools](cli.qmd) | Local files or explicit JPL requests | No requests |
+| [External data](external-data.qmd) | JPL service access; user-selected files | No requests |
+| [Repeated n-body propagation](cached-orb-propagator.qmd) | Orbit table, Kete, local state caches | No |
+| [Notebook catalog](notebooks.qmd) | Notebook-specific inputs | No; saved outputs inline |
+| [Legacy sources](legacy.qmd) | Archived Sphinx material | No |
+
+## Longer examples
+
+1. Start with the [SSO notebook quickstart](notebooks/quickstart.qmd).
+2. Choose [observed images](notebooks/observed-images.qmd) or
+   [observation planning](notebooks/observation-planning.qmd).
+3. Read [SBDB queries](notebooks/sbdb-query.qmd) or
+   [satellite SPICE inputs](notebooks/satellites-spice.qmd) as needed.
+
+Each page contains the full notebook below its prerequisites and current API
+links. The source notebooks stay unchanged; saved results are historical.
+
+## Supplemental material
+
+The [solar-spectrum guide](../solar-spectrum.qmd) uses bundled reference
+tables and executes offline. It is a follow-on topic after the established
+notebook and CLI workflows.
+
+Read the API when you need exact parameters and units. Use notebooks when
+you need a longer observing or simulation experiment. Marimo remains an
+option for reactive experiments; QMD is the maintained website format.

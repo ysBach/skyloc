@@ -1,0 +1,20 @@
+---
+title: All pages
+description: Browse all published guides and tutorials, including newly added pages.
+listing:
+  contents:
+    - '**/*.qmd'
+    - '!api/**'
+  type: table
+  fields: [title, description]
+  sort: title
+  filter-ui: [title, description]
+  sort-ui: false
+---
+
+Find a guide by title or description. This list updates automatically when
+documentation pages are added, changed, or removed.
+
+For a suggested reading order, use the [learning path](guides/index.qmd).
+Function signatures are in the [API reference](api/index.qmd), and original
+notebooks are in the [notebook catalog](guides/notebooks.qmd).

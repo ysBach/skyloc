@@ -1,0 +1,63 @@
+name: Docs
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_NO_SOURCES: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@v8.1.0
+      - uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: '1.9.37'
+      - name: Install documentation environment
+        run: |
+          uv venv --python 3.13 .venv-docs
+          uv pip install --python .venv-docs/bin/python -r docs/requirements-quarto.txt .
+      - name: Build API and execute offline tutorials
+        run: make docs-build
+      - name: Configure Pages
+        if: github.repository == 'ysBach/skyloc' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/configure-pages@v6
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: docs/quarto/_site
+
+  deploy:
+    if: github.repository == 'ysBach/skyloc' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy documentation
+        id: deployment
+        uses: actions/deploy-pages@v5

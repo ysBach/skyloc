@@ -1,0 +1,56 @@
+---
+title: "Notebook catalog"
+---
+
+Open a guide to read its full notebook example on the same page: explanations,
+code, tables, and saved plots. Download the original `.ipynb` to run or adapt it.
+
+The seven tracked notebooks are embedded from byte-for-byte staged copies
+with execution disabled. Saved outputs are historical snapshots. The inline
+view omits stderr messages. The first three guides offer complete saved runs
+that retain catalog sizes, propagation/FOV counts, and timestamps.
+
+::: {.callout-warning}
+The site build never sends JPL requests, opens user FITS files, loads a
+satellite kernel, or runs a benchmark cell. Read the inputs and provenance
+before running a source notebook yourself. Results can depend on the service,
+kernel coverage, local files, and package versions available at that time.
+:::
+
+## Full notebook guides
+
+| Full guide | Original notebook download |
+|---|---|
+| [Quickstart](notebooks/quickstart.qmd) | [download](https://github.com/ysBach/skyloc/raw/refs/heads/main/docs/00-Quickstart.ipynb) |
+| [Observed-image SSO locating](notebooks/observed-images.qmd) | [download](https://github.com/ysBach/skyloc/raw/refs/heads/main/docs/01-SNU-SOLO_SRO.ipynb) |
+| [Observation planning](notebooks/observation-planning.qmd) | [download](https://github.com/ysBach/skyloc/raw/refs/heads/main/docs/01-SNU-SQUIDPOL-planning.ipynb) |
+| [SBDB query](notebooks/sbdb-query.qmd) | [download](https://github.com/ysBach/skyloc/raw/refs/heads/main/docs/A1-SBDB_Query.ipynb) |
+| [Planetary-satellite SPICE](notebooks/satellites-spice.qmd) | [download](https://github.com/ysBach/skyloc/raw/refs/heads/main/docs/A2-Satellites_SPICE.ipynb) |
+| [WCS loading benchmark](notebooks/wcs-benchmark.qmd) | [download](https://github.com/ysBach/skyloc/raw/refs/heads/main/docs/BM-WCSload.ipynb) |
+| [IAU H–G benchmark](notebooks/hg-benchmark.qmd) | [download](https://github.com/ysBach/skyloc/raw/refs/heads/main/docs/BM-iau_hg.ipynb) |
+
+Each guide adds current requirements and API links above the original
+notebook content. The two `BM` entries are implementation notes; their
+timings do not guarantee current performance. The WCS viewer needs a local
+process, and the H–G timings are saved results from an earlier environment.
+
+## Supplemental experiments
+
+Other exploratory files may exist in a checkout, including dust, solar, and
+testing notebooks. They are outside this tracked notebook archive. The
+[solar QMD guide](../solar-spectrum.qmd) is published separately as a
+supplemental tutorial; unlisted notebooks are not built. Treat any frozen data or post-event orbit used by
+such an experiment as a separate scientific choice.
+
+For survey-specific experiments, browse the
+[docs directory](https://github.com/ysBach/skyloc/tree/main/docs). Some
+notebooks use local observatory files; their availability is not guaranteed by
+installing the package.
+
+## Run deliberately
+
+1. Read the notebook's inputs and data provenance.
+2. Install its optional dependencies in your chosen environment.
+3. Prepare local files and SPICE coverage before running cells.
+4. Keep downloads and live refreshes explicit.
+5. Save the input record and environment with any result you retain.

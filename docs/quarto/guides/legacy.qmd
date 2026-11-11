@@ -1,0 +1,26 @@
+---
+title: "Legacy Sphinx sources"
+description: "Archived RST pages retained for provenance and migration context."
+---
+
+The repository still contains the original Sphinx sources. They are useful
+for historical context, but the current website is the Quarto surface and the
+API pages are generated from the current checkout.
+
+::: {.callout-warning}
+The installation page lists legacy dependency and extra names. Small API
+corrections are applied to the RST sources, including the `fetch_orb` return
+values and `SSOLocator` example in `quickstart.rst`. Use the current
+[external-data guide](external-data.qmd), [CLI guide](cli.qmd), and
+[API reference](../api/index.qmd) for supported usage.
+:::
+
+| Archived source | Current replacement |
+|---|---|
+| [`installation.rst`](https://github.com/ysBach/skyloc/blob/main/docs/installation.rst) | [Install and build notes](https://github.com/ysBach/skyloc/blob/main/docs/README.md) |
+| [`quickstart.rst`](https://github.com/ysBach/skyloc/blob/main/docs/quickstart.rst) | [SSO workflow inputs](external-data.qmd) and [offline utilities](../quickstart.qmd) |
+| [`cli.rst`](https://github.com/ysBach/skyloc/blob/main/docs/cli.rst) | [Command-line tools](cli.qmd) |
+| [`api.rst`](https://github.com/ysBach/skyloc/blob/main/docs/api.rst) | [Generated API](../api/index.qmd) |
+
+The RST files remain available for provenance. The website's authored QMD
+guides are the maintained learning path.

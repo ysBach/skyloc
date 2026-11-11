@@ -1,0 +1,9 @@
+notebook-links: false
+notebook-view: false
+shift-heading-level-by: 1
+format:
+  html:
+    toc-depth: 4
+execute:
+  enabled: false
+  ipynb: false

@@ -1,0 +1,10 @@
+---
+title: "Solar references and source records"
+description: "Choose a bundled spectrum and check its units, assumptions, and provenance."
+---
+
+{{< include ../../src/skyloc/data/README.md >}}
+
+For parameter details, use the
+[solar-spectrum API](api/solspect.get_solspect.qmd). For a worked example,
+use the [solar tutorial](solar-spectrum.qmd).

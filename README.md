@@ -34,9 +34,19 @@ Initially motivated by NASA's SPHEREx mission (and NEO Surveyor mission - kete).
 
 ## Documentation
 
-For full usage guides and API reference, see the Read the Docs site:
+- [Usage guides and API reference](https://ysbach.github.io/skyloc/)
+- [Build and publish documentation](docs/README.md)
 
-- [skyloc documentation (RTD)](https://skyloc.readthedocs.io/en/latest/)
+## Orbit data and propagation
+
+Keep using `orb, m_ng = fetch_orb(...)` to obtain the orbital-element
+DataFrame and its non-gravitational-force mask. Pass `orb` to `SSOLocator`
+or `locator_twice` for the usual field-of-view workflow.
+
+For repeated full-catalog propagation, optionally build
+`catalog = CachedOrbPropagator(orb, m_ng)` once and reuse its validated state
+caches. It does not replace the DataFrame or shorten the fetch step. See
+the [complete fetch-to-cache example](docs/quarto/guides/cached-orb-propagator.qmd).
 
 ## Installation
 
@@ -49,6 +59,8 @@ pip install skyloc
 ```
 
 This provides access to utility functions, SPICE tools, and other features that don't require kete.
+
+`pqfilt>=0.4.0` is installed with Skyloc and provides expression filtering.
 
 ### Full Installation (with kete)
 

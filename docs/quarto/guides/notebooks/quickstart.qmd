@@ -1,0 +1,36 @@
+---
+title: "SSO locating quickstart"
+description: "Full end-to-end field-of-view workflow with saved outputs."
+---
+
+Use this when you need the original, longer example for locating known Solar
+System objects in a ground-station field of view.
+
+::: {.callout-warning}
+This is a static archive. The notebook's JPL catalog request, local FITS
+file, and `kete` propagation cells are not run by the site build. Saved
+outputs carry the notebook's original timestamps and may be stale.
+:::
+
+# Prepare
+
+Install `skyloc[kete]`, obtain an orbital Parquet file from an explicit SBDB
+request, and provide an astrometric FITS image with WCS and exposure time.
+The workflow builds an observer and FOV, propagates to a common epoch, checks
+which objects are inside, calculates ephemerides, and converts RA/Dec to
+pixels.
+
+# Source and current API
+
+Download the [original notebook](https://github.com/ysBach/skyloc/raw/refs/heads/main/docs/00-Quickstart.ipynb).
+The inline view omits stderr log lines, including catalog size and
+propagation/FOV counts. Read the [complete saved run (optional)](../../notebooks/00-Quickstart.html)
+for those results and timestamps.
+For current SSO inputs and workflow choices, use the
+[external-data guide](../external-data.qmd) and
+[SSOLocator API](../../api/core.SSOLocator.qmd). The
+[optional catalog guide](../cached-orb-propagator.qmd) covers repeated full-catalog
+state caches. The [current Quickstart](../../quickstart.qmd) covers offline
+utility calculations.
+
+{{< embed ../../notebooks/00-Quickstart.ipynb echo=true >}}

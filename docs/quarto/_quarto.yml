@@ -1,0 +1,156 @@
+project:
+  type: website
+  output-dir: _site
+  render:
+    - '**/*.qmd'
+    - notebooks/*.ipynb
+
+metadata-files:
+  - api/_sidebar.yml
+
+website:
+  title: skyloc
+  site-url: https://ysbach.github.io/skyloc/
+  repo-url: https://github.com/ysBach/skyloc
+  search:
+    location: navbar
+    type: overlay
+  navbar:
+    left:
+      - href: index.qmd
+        text: Home
+      - href: quickstart.qmd
+        text: Quickstart
+      - text: Guides
+        menu:
+          - href: guides/index.qmd
+            text: Learning path
+          - href: all-pages.qmd
+            text: All pages
+      - href: guides/cli.qmd
+        text: CLI
+      - href: api/index.qmd
+        text: API
+  sidebar:
+    - id: guides
+      title: Guides
+      style: docked
+      contents:
+        - quickstart.qmd
+        - guides/index.qmd
+        - guides/external-data.qmd
+        - guides/cached-orb-propagator.qmd
+        - guides/cli.qmd
+        - section: Notebook learning path
+          contents:
+            - guides/notebooks.qmd
+            - guides/notebooks/quickstart.qmd
+            - guides/notebooks/observed-images.qmd
+            - guides/notebooks/observation-planning.qmd
+        - section: Queries and kernels
+          contents:
+            - guides/notebooks/sbdb-query.qmd
+            - guides/notebooks/satellites-spice.qmd
+        - section: Benchmark notes
+          contents:
+            - guides/notebooks/wcs-benchmark.qmd
+            - guides/notebooks/hg-benchmark.qmd
+        - section: Supplemental material
+          contents:
+            - solar-spectrum.qmd
+            - solar-reference.qmd
+            - guides/legacy.qmd
+
+format:
+  html:
+    theme:
+      - cosmo
+      - fonts.scss
+    toc: true
+    toc-depth: 2
+    code-copy: true
+    code-fold: false
+    css:
+      - styles.css
+      - api/_styles-quartodoc.css
+
+execute:
+  echo: true
+  error: false
+  cache: false
+  freeze: false
+  daemon: false
+  ipynb: false
+
+quartodoc:
+  package: skyloc
+  source_dir: ../../src
+  parser: numpy
+  dynamic: false
+  rewrite_all_pages: true
+  dir: api
+  sidebar: api/_sidebar.yml
+  css: api/_styles-quartodoc.css
+  sections:
+    - title: Solar spectra and brightness
+      desc: Bundled solar irradiance and small-body magnitude models; no network or kernels.
+      contents:
+        - solspect.get_solspect
+        - solspect.solspect_addcols
+        - ssoflux.iau_hg_model
+        - ssoflux.iau_hg_mag
+        - ssoflux.comet_mag
+    - title: Geometry
+      desc: Coordinate frames, spin models, and subpoints from supplied vectors.
+      contents:
+        - geometry.Pole
+        - name: geometry.IAUSpin
+          include_attributes: false
+        - geometry.IAUSpin.has_longitude
+        - geometry.calc_subpoints
+        - geometry.ecl2eq
+        - geometry.eq2ecl
+        - geometry.eq2gal
+        - geometry.gal2eq
+    - title: WCS and ephemeris storage
+      desc: Transform pixels and sky coordinates, then store and filter local ephemeris tables.
+      contents:
+        - ioutils.wcs.FastTanSipWCS
+        - ioutils.wcs.all_world2pix_infov
+        - ioutils.wcs.infov2d
+        - keteutils.fov.make_rect_fov
+        - keteutils.fov.make_cone_fov
+        - keteutils.fov.make_omni_fov
+        - ioutils.headerdb.HeaderDBBase
+        - ioutils.ephemeris.compact_ephem_parq_cols
+        - ioutils.ephemeris.parse_compact_ephem
+        - ioutils.ephemeris.load_compact_parq_ephem
+        - ioutils.ephemeris.filter_ephem
+    - title: External queries
+      desc: Explicit requests to JPL services; review the external-data guide first.
+      contents:
+        - query.fetch_orb
+        - query.query_orb_by_desig
+        - jplsbdb.SBDBQuery
+        - jplhorizons.horizons_quick
+        - jplhorizons.horizons_vector
+        - jplhorizons.download_jpl_de
+        - name: jplhorizons.HorizonsSPKQuery
+          members: [__init__]
+    - title: Locators and propagation
+      desc: Workflows that require the optional kete backend and prepared ephemeris inputs.
+      contents:
+        - name: keteutils.propagate.CachedOrbPropagator
+          members: [__init__, load_cache, propagate]
+        - keteutils.propagate.nongrav_parameters
+        - name: core.SSOLocator
+          members: [__init__, orb, states_from_orb, propagate_n_body, fov_state_check, calc_ephems, eph_obsids]
+        - core.SpiceLocator
+        - core.StarLocator
+        - core.calc_ephems
+        - name: keteutils.fov.FOVCollection
+          members: [__init__, fov_jds_by_desig, mask_by_desig, save, load]
+  renderer:
+    style: markdown
+    display_name: short
+    table_style: description-list

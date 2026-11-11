@@ -1,0 +1,6 @@
+execute:
+  enabled: false
+  ipynb: false
+format:
+  html:
+    include-before-body: archive-notice.html

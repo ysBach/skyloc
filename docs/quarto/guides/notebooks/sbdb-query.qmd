@@ -1,0 +1,29 @@
+---
+title: "Explore the SBDB query"
+description: "Full example inspecting available SBDB fields and building a local orbital catalog."
+---
+
+Use this when deciding which Small-Body Database fields belong in a local
+catalog or when inspecting the condition-code distribution.
+
+::: {.callout-warning}
+This is a static archive. It does not call the JPL SBDB service or read the
+Parquet files produced by the source notebook. Field counts and the plot are
+dated snapshots; verify the service schema before a new catalog build.
+:::
+
+# Workflow in the source
+
+The notebook queries the SBDB field description, separates asteroid and comet
+fields, downloads large tables, and plots the IAU condition-code
+distribution. It records several fields that were sparse or unnecessary at
+the time; those observations are historical guidance rather than a current
+schema guarantee.
+
+# Source and current API
+
+Download the [original notebook](https://github.com/ysBach/skyloc/raw/refs/heads/main/docs/A1-SBDB_Query.ipynb).
+For current package behavior, read the [SBDB API](../../api/jplsbdb.SBDBQuery.qmd)
+and [orbit-query API](../../api/query.fetch_orb.qmd).
+
+{{< embed ../../notebooks/A1-SBDB_Query.ipynb echo=true >}}

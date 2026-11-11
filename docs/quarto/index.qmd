@@ -1,0 +1,50 @@
+---
+title: "skyloc"
+description: "Solar System workflows, ephemerides, and observing examples."
+---
+
+Start with an offline calculation, then add the data and propagation
+backend your science needs.
+
+| Your task | Start here |
+|---|---|
+| Run a small calculation without downloads | [Quickstart](quickstart.qmd) |
+| Follow the original locating and observing examples | [Notebook learning path](guides/notebooks.qmd) |
+| Query JPL or prepare SPICE inputs | [External data](guides/external-data.qmd) |
+| Query, filter, or plot from a terminal | [Command-line tools](guides/cli.qmd) |
+| Check parameters, units, or return values | [API reference](api/index.qmd) |
+
+The notebook learning path preserves the seven established examples and
+their saved outputs. Use the companion pages for input requirements and
+current API links. For solar-reference experiments, continue with the
+[supplemental solar guide](solar-spectrum.qmd).
+
+Browse [all pages](all-pages.qmd) for the complete guide catalog, including
+newly added tutorials.
+
+## Install
+
+```bash
+pip install skyloc
+```
+
+The base package covers spectra, brightness models, WCS utilities, and JPL
+queries. Locators use the optional Caltech-IPAC kete
+backend:
+
+```bash
+pip install 'skyloc[kete]'
+```
+
+Use `skyloc[full]` when an exploratory notebook also needs the plotting and
+widget dependencies. Package requirements select the supported kete 1.x
+series.
+
+## Documentation scope
+
+This site follows the current `main` branch. The API is generated from the
+same checkout as the guides; a released PyPI version can differ.
+
+The [quickstart](quickstart.qmd) and [solar guide](solar-spectrum.qmd)
+execute during each documentation build. Queries, user datasets, large
+simulations, and kernel downloads are opt-in workflows.

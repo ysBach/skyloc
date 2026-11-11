@@ -1,0 +1,27 @@
+---
+title: "WCS loading benchmark"
+description: "A small profiling note for loading FITS WCS metadata."
+---
+
+Use this as an implementation note when profiling WCS loading against the
+repository's FITS metadata table.
+
+::: {.callout-warning}
+This is a static benchmark archive. It expects a local `FITS_DB` Parquet
+directory and a running VizTracer viewer, so the source cells are not run by
+the site build. The saved output includes an old port-in-use message and is
+not a performance claim for current releases.
+:::
+
+# Source and current API
+
+The notebook code and saved text output are embedded below. You can
+also
+[download the original notebook](https://github.com/ysBach/skyloc/raw/refs/heads/main/docs/BM-WCSload.ipynb).
+For supported WCS behavior, use the [FastTanSipWCS API](../../api/ioutils.wcs.FastTanSipWCS.qmd)
+and [quickstart](../../quickstart.qmd).
+
+The widget output is not displayed because no widget state was saved.
+Run the notebook with a local VizTracer viewer to use it.
+
+{{< embed ../../notebooks/BM-WCSload.ipynb echo=true >}}

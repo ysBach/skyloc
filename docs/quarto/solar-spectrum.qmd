@@ -1,0 +1,12 @@
+---
+title: "Get and compare solar spectra"
+subtitle: "TSIS full, finer TSIS, and ASTM with skyloc"
+description: "Load bundled solar spectra and compare TSIS and ASTM references."
+format:
+  html:
+    embed-resources: true
+jupyter: python3
+solar-reference: solar-reference.qmd
+---
+
+{{< include ../_solar-spectrum-content.qmd >}}

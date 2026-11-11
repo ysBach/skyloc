@@ -1,0 +1,31 @@
+---
+title: "Planetary satellites with SPICE"
+description: "Full example of satellite state vectors and FOV checks with saved outputs."
+---
+
+Use this when the target is a planetary satellite and a SPICE kernel is more
+appropriate than small-body N-body propagation.
+
+::: {.callout-warning}
+This is a static archive. The source expects local satellite BSP files,
+SPICE support files, `spiceypy`, and optional `kete`; it also queries
+Horizons. None of those cells run during a site build. Kernel coverage and
+the downloaded files must be checked for a new analysis.
+:::
+
+# Workflow in the source
+
+The notebook prepares merged satellite kernels, converts UTC times to SPICE
+ephemeris time, compares `spkezr` state vectors with Horizons, and shows how
+satellite states can feed a `kete` field-of-view check. Positions are in km
+and velocities in km/s in the SPICE calls.
+
+# Source and current API
+
+The full notebook is embedded below: markdown, code, saved text output, and
+the saved plot. You can also
+[download the original notebook](https://github.com/ysBach/skyloc/raw/refs/heads/main/docs/A2-Satellites_SPICE.ipynb).
+See the [SPICE API](../../api/index.qmd) and
+[external-data guide](../external-data.qmd) before loading kernels.
+
+{{< embed ../../notebooks/A2-Satellites_SPICE.ipynb echo=true >}}

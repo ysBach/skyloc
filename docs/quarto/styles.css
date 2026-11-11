@@ -1,0 +1,16 @@
+:root {
+  --bs-body-font-size: 1rem;
+}
+
+main p,
+main li {
+  max-width: 78ch;
+}
+
+.quarto-title-block .description {
+  max-width: 65ch;
+}
+
+pre.sourceCode {
+  border-left: 3px solid #2780e3;
+}

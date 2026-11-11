@@ -1,0 +1,32 @@
+---
+title: "Plan observations"
+description: "Full example screening bright asteroids before computing an observing plan."
+---
+
+Use this when planning a multi-day asteroid campaign with a brightness limit
+and a ground-station observer.
+
+::: {.callout-warning}
+This is a static archive. The source queries SBDB and Horizons and runs
+`kete` integrations, but the site build runs none of those cells. Its dates,
+counts, and plot are historical outputs.
+:::
+
+# Workflow in the source
+
+The notebook first applies a maximum-brightness screen, computes coarse
+geometry for 60 days, selects useful objects, and then runs a finer pass. It
+filters by altitude and magnitude and spot-checks the result against
+Horizons. Treat the limiting magnitude and sky-coverage assumptions as
+observatory-specific inputs.
+
+# Source and current API
+
+Download the [original notebook](https://github.com/ysBach/skyloc/raw/refs/heads/main/docs/01-SNU-SQUIDPOL-planning.ipynb).
+The inline view omits stderr log lines, including catalog size and
+propagation/FOV counts. Read the [complete saved run (optional)](../../notebooks/01-SNU-SQUIDPOL-planning.html)
+for those results and timestamps.
+See the [external-data guide](../external-data.qmd) and
+[brightness API](../../api/ssoflux.iau_hg_mag.qmd) for current interfaces.
+
+{{< embed ../../notebooks/01-SNU-SQUIDPOL-planning.ipynb echo=true >}}
