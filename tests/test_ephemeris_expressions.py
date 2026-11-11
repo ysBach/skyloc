@@ -200,7 +200,26 @@ def test_empty_filters_are_noop(
         columns=["desig"],
     )
 
-    assert result["desig"].tolist() == _expression_data()["desig"].tolist()
+    loaded = load_compact_parq_ephem(
+        path, dtypes=EXPRESSION_DTYPES, filters=filters, columns=["desig"]
+    )
+    expected = _expression_data()["desig"].tolist()
+    assert result["desig"].tolist() == expected
+    assert loaded["desig"].tolist() == expected
+
+
+@pytest.mark.parametrize("filters", [0, False])
+def test_invalid_scalar_filters_raise_type_error(
+    tmp_path: Path, filters: int | bool
+) -> None:
+    """Reject scalar values that do not describe a supported filter."""
+    path = tmp_path / "ephemeris.parquet"
+    _write_expression_file(path)
+
+    with pytest.raises(TypeError, match="filters must be"):
+        load_compact_parq_ephem(path, dtypes=EXPRESSION_DTYPES, filters=filters)
+    with pytest.raises(TypeError, match="filters must be"):
+        filter_ephem(path, dtypes=EXPRESSION_DTYPES, filters=filters)
 
 
 @pytest.mark.parametrize(

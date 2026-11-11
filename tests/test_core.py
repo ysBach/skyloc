@@ -1,5 +1,8 @@
 """Tests for skyloc.core module - SSOLocator and related functions."""
 
+from pathlib import Path
+from typing import NoReturn
+
 import kete
 import numpy as np
 import pandas as pd
@@ -198,6 +201,243 @@ class TestSSOLocatorStates:
         loc = SSOLocator(fovs=sample_fovlist, orb=sample_orb_asteroid)
         states = loc.states_from_orb
         assert states[0].desig == "15 Eunomia"
+
+
+@pytest.mark.parametrize("jd0_tol", [-1.0, np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize("empty_fovs", [False, True])
+def test_propagate_n_body_rejects_invalid_tolerance_before_io(
+    jd0_tol: float,
+    empty_fovs: bool,
+    sample_orb_asteroid: pd.DataFrame,
+    sample_fov: kete.fov.ConeFOV,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Invalid tolerances fail before path access, integration, or empty returns."""
+    loc = SSOLocator(
+        [] if empty_fovs else sample_fov, sample_orb_asteroid, non_gravs=False
+    )
+
+    def unexpected_operation(*args: object, **kwargs: object) -> NoReturn:
+        pytest.fail("Invalid tolerance reached path access or integration.")
+
+    monkeypatch.setattr(core_mod, "Path", unexpected_operation)
+    monkeypatch.setattr(core_mod.kete, "propagate_n_body", unexpected_operation)
+
+    with pytest.raises(ValueError, match="jd0_tol"):
+        loc.propagate_n_body(
+            jd0=sample_fov.observer.jd,
+            jd0_tol=jd0_tol,
+            output=tmp_path / "states.parq",
+        )
+
+    assert loc.jd0 is None
+    assert loc.states_propagated_jd0 is None
+
+
+@pytest.mark.parametrize("jd0_tol", [-1.0, np.nan, np.inf, -np.inf])
+def test_locator_twice_rejects_invalid_tolerance_before_loading(
+    jd0_tol: float,
+    sample_orb_asteroid: pd.DataFrame,
+    sample_fov: kete.fov.ConeFOV,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Invalid tolerances fail before loading a path or integrating either pass."""
+
+    def unexpected_operation(*args: object, **kwargs: object) -> NoReturn:
+        pytest.fail("Invalid tolerance reached cache loading or integration.")
+
+    monkeypatch.setattr(
+        core_mod.kete.SimultaneousStates, "load_parquet", unexpected_operation
+    )
+    monkeypatch.setattr(core_mod.kete, "propagate_n_body", unexpected_operation)
+
+    with pytest.raises(ValueError, match="jd0_tol"):
+        core_mod.locator_twice(
+            sample_fov,
+            sample_orb_asteroid,
+            simstates=tmp_path / "states.parq",
+            jd0_tol=jd0_tol,
+        )
+
+
+@pytest.mark.parametrize("twice", [False, True], ids=["single", "twice"])
+@pytest.mark.parametrize(
+    ("epoch_offset", "jd0_tol", "reuse"),
+    [
+        pytest.param(0.005, 0.01, True, id="loose"),
+        pytest.param(0.005, 0.001, False, id="tight"),
+        pytest.param(0.125, 0.125, False, id="strict-boundary"),
+        pytest.param(0.0, 0.0, False, id="zero"),
+        pytest.param(0.0, 1e-5, True, id="matching-epoch"),
+    ],
+)
+def test_locator_epoch_tolerance_controls_integration_and_retained_epoch(
+    twice: bool,
+    epoch_offset: float,
+    jd0_tol: float,
+    reuse: bool,
+    sample_orb_asteroid: pd.DataFrame,
+    sample_fov: kete.fov.ConeFOV,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both entry points retain reused epochs or integrate at the requested JD."""
+    orb = sample_orb_asteroid.copy()
+    orb["desig"] = "15"
+    seed_jd = sample_fov.observer.jd
+    target_jd = seed_jd + epoch_offset
+    seed = kete.State(desig="15", jd=seed_jd, pos=[2.0, 0.1, 0.2], vel=[0.0, 0.01, 0.0])
+    cached = kete.SimultaneousStates([seed])
+    integration_epochs: list[float] = []
+
+    def fake_integration(
+        states: list[kete.State], *, jd: float, **kwargs: object
+    ) -> list[kete.State]:
+        integration_epochs.append(jd)
+        return [
+            kete.State(
+                desig=state.desig,
+                jd=jd,
+                pos=state.pos,
+                vel=state.vel,
+                center_id=state.center_id,
+            )
+            for state in states
+        ]
+
+    def fake_fov_state_check(
+        states: list[kete.State],
+        fovs: kete.fov.FOVList,
+        **kwargs: object,
+    ) -> list[kete.SimultaneousStates]:
+        return [kete.SimultaneousStates(states, fov=fov) for fov in fovs]
+
+    monkeypatch.setattr(core_mod.kete, "propagate_n_body", fake_integration)
+    monkeypatch.setattr(core_mod.kete.fov, "fov_state_check", fake_fov_state_check)
+
+    if twice:
+        locators = core_mod.locator_twice(
+            sample_fov,
+            orb,
+            simstates=cached,
+            jd0=(target_jd, target_jd),
+            non_gravs=(False, False),
+            use_spice_for_loaded=(False, False),
+            jd0_tol=jd0_tol,
+        )
+    else:
+        loc = SSOLocator(sample_fov, orb, simstates=cached, non_gravs=False)
+        loc.propagate_n_body(jd0=target_jd, jd0_tol=jd0_tol)
+        locators = (loc,)
+
+    assert integration_epochs == ([] if reuse else [target_jd] * len(locators))
+    expected_jd = seed_jd if reuse else target_jd
+    for loc in locators:
+        assert loc.jd0 == expected_jd
+        assert len(loc.states_propagated_jd0) == 1
+        assert loc.states_propagated_jd0[0].jd == expected_jd
+
+
+def test_zero_epoch_tolerance_preserves_existing_output_cache_loading(
+    sample_orb_asteroid: pd.DataFrame,
+    sample_fov: kete.fov.ConeFOV,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Zero disables the epoch shortcut without disabling the disk-cache branch."""
+    jd = sample_fov.observer.jd
+    cached = kete.SimultaneousStates(
+        [
+            kete.State(
+                desig="15 Eunomia", jd=jd, pos=[2.0, 0.1, 0.2], vel=[0.0, 0.01, 0.0]
+            )
+        ]
+    )
+    output = tmp_path / "states.parq"
+    cached.save_parquet(str(output))
+    loc = SSOLocator(sample_fov, sample_orb_asteroid, simstates=cached, non_gravs=False)
+    loaded_paths: list[str] = []
+    load_parquet = kete.SimultaneousStates.load_parquet
+
+    def record_load(path: str) -> kete.SimultaneousStates:
+        loaded_paths.append(path)
+        return load_parquet(path)
+
+    def unexpected_integration(*args: object, **kwargs: object) -> NoReturn:
+        pytest.fail("Existing output cache should load instead of integrating.")
+
+    monkeypatch.setattr(kete.SimultaneousStates, "load_parquet", record_load)
+    monkeypatch.setattr(core_mod.kete, "propagate_n_body", unexpected_integration)
+
+    loc.propagate_n_body(jd0=jd, jd0_tol=0, output=output)
+
+    assert loaded_paths == [str(output)]
+    assert loc.jd0 == jd
+    assert loc.states_propagated_jd0[0].jd == jd
+    np.testing.assert_array_equal(
+        loc.states_propagated_jd0[0].pos, cached.states[0].pos
+    )
+
+
+def test_ssolocator_consecutive_calls_epoch_tolerance_reuse(
+    sample_orb_asteroid: pd.DataFrame,
+    sample_fov: kete.fov.ConeFOV,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Changing tolerance between calls controls reuse of the latest states."""
+    gap = 2.0**-10
+    seed_jd = float(sample_fov.observer.jd)
+    target1_jd = seed_jd + gap
+    target2_jd = target1_jd + gap
+
+    orb = sample_orb_asteroid.copy()
+    orb["desig"] = "15"
+    seed_state = kete.State(
+        desig="15", jd=seed_jd, pos=[2.0, 0.1, 0.2], vel=[0.0, 0.01, 0.0]
+    )
+    cached = kete.SimultaneousStates([seed_state])
+    integration_calls: list[float] = []
+
+    def fake_integration(
+        states: list[kete.State], *, jd: float, **kwargs: object
+    ) -> list[kete.State]:
+        integration_calls.append(jd)
+        return [
+            kete.State(
+                desig=state.desig,
+                jd=jd,
+                pos=state.pos,
+                vel=state.vel,
+                center_id=state.center_id,
+            )
+            for state in states
+        ]
+
+    monkeypatch.setattr(core_mod.kete, "propagate_n_body", fake_integration)
+
+    loc = SSOLocator(sample_fov, orb, simstates=cached, non_gravs=False)
+    assert loc.jd0 == seed_jd
+    assert len(loc.states_propagated_jd0) == 1
+    assert loc.states_propagated_jd0[0].jd == seed_jd
+
+    # Call 1: Loose tolerance reuses initial cached states without integration
+    loc.propagate_n_body(jd0=target1_jd, jd0_tol=2.0 * gap)
+    assert len(integration_calls) == 0
+    assert loc.jd0 == seed_jd
+    assert loc.states_propagated_jd0[0].jd == seed_jd
+
+    # Call 2: Tight tolerance on same instance integrates to target1_jd
+    loc.propagate_n_body(jd0=target1_jd, jd0_tol=gap / 2.0)
+    assert integration_calls == [target1_jd]
+    assert loc.jd0 == target1_jd
+    assert loc.states_propagated_jd0[0].jd == target1_jd
+
+    # Call 3: Later loose tolerance reuses the newly computed target1_jd state
+    loc.propagate_n_body(jd0=target2_jd, jd0_tol=2.0 * gap)
+    assert len(integration_calls) == 1
+    assert loc.jd0 == target1_jd
+    assert loc.states_propagated_jd0[0].jd == target1_jd
 
 
 @pytest.mark.slow
