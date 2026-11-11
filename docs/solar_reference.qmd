@@ -1,0 +1,14 @@
+---
+title: "Solar references and source records"
+description: "Choose a bundled spectrum and check its units, assumptions, and provenance."
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    code-copy: true
+    embed-resources: true
+---
+
+{{< include ../src/skyloc/data/README.md >}}
+
+Continue with the [solar tutorial](solar_spectrum.html) for a worked example.

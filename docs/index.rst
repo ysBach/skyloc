@@ -25,6 +25,11 @@ and WCS transformations.
 
    cli
 
+The :download:`solar-spectrum tutorial <solar_spectrum.qmd>` is an
+executable Quarto document. It compares the bundled references and covers
+interpolation, units, and derived flux columns. See ``docs/README.md`` for
+the HTML rendering command.
+
 .. toctree::
    :maxdepth: 2
    :caption: API Reference
