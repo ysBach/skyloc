@@ -106,6 +106,19 @@ def test_alpha_and_dists_flags_only_omit_keys(random_geometry):
             np.testing.assert_array_equal(sub[key], full[key])
 
 
+def test_lunar_elong_is_object_observer_moon_angle():
+    """obs2moon adds only lunar_elong; the other values are bit-identical."""
+    obs2obj = np.array([[1.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, -3.0, 0.0]])
+    obs2sun = np.array([-1.0, 0.0, 0.0])
+    sun2obj = obs2obj - obs2sun
+    base = observer_geometry(obs2obj, sun2obj, obs2sun)
+    geom = observer_geometry(obs2obj, sun2obj, obs2sun, obs2moon=[0.0, 0.0026, 0.0])
+    np.testing.assert_allclose(geom["lunar_elong"], [90.0, 0.0, 180.0], atol=1e-12)
+    assert set(geom) - set(base) == {"lunar_elong"}
+    for key in base:
+        np.testing.assert_array_equal(geom[key], base[key])
+
+
 @pytest.mark.parametrize(
     "pos",
     [[1.0, 0.3, 0.2], [1.0, -1e-7, 0.1], [0.01, 0.002, 5.0], [-2.0, 0.5, -3.0]],

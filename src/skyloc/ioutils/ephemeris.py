@@ -112,6 +112,7 @@ __all__ = [
 EPH_DTYPES_BASE = {
     "alpha": (360, "uint16", 65535, "float64"),
     "elong": (360, "uint16", 65535, "float64"),
+    "lunar_elong": (360, "uint16", 65535, "float64"),
     "r_hel": (1, "float32", 0, "float64"),
     "r_obs": (1, "float32", 0, "float64"),
     "racosdec_rate": (1, "float32", 0, "float64"),

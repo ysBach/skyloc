@@ -675,6 +675,24 @@ def orb2state_propagate(
     return states, states0
 
 
+def _obs2moon_light_time(jd_obs, center2obs_xyz, center, frame):
+    """Observer -> Moon vector [AU] at the light-time corrected Moon epoch.
+
+    The Moon is evaluated at ``jd_obs - tau`` with ``tau = |obs2moon| / c``,
+    found by two fixed-point iterations from the geometric Moon at `jd_obs`.
+    Each iteration reduces the epoch error by about ``v/c ~ 1e-4`` (``v`` is
+    the Moon's speed in the `center` frame, ~30 km/s heliocentric). The
+    position error after two iterations is at most about 0.4 mm.
+    """
+    obs2moon = None
+    ltime = 0.0
+    for _ in range(3):  # geometric Moon, then two light-time iterations
+        moon = kete.spice.get_state("moon", jd_obs - ltime, center=center, frame=frame)
+        obs2moon = np.asarray(list(moon.pos), dtype=np.float64) - center2obs_xyz
+        ltime = np.linalg.norm(obs2moon) / kete.constants.SPEED_OF_LIGHT_AUDAY
+    return obs2moon
+
+
 def calc_geometries(
     simulstates,
     center=10,
@@ -687,8 +705,9 @@ def calc_geometries(
     rates_in_arcsec_per_min=True,
     pole=None,
     spin=None,
+    do_lunar_elong=True,
 ):
-    """Calculate phase angle alpha, solar elongation, distances, and lon/lats.
+    """Calculate phase angle alpha, elongations, distances, and lon/lats.
 
     **Requires kete**: This function needs kete to be installed.
     Install with: ``pip install skyloc[kete]``
@@ -726,6 +745,10 @@ def calc_geometries(
         columns only. Epochs follow input state epochs; normal
         skyloc/Kete ephemeris states are already observer-light-time
         corrected. Unmatched mapping entries do not add subpoint columns.
+    do_lunar_elong : bool, optional
+        If `True`, add `lunar_elong`. This needs three Kete SPICE Moon
+        lookups per call (geometric, then two light-time iterations).
+        Default is `True`.
 
     Returns
     -------
@@ -744,6 +767,9 @@ def calc_geometries(
             decreasing longitude (trailing). If the Sun and target are exactly
             collinear in ecliptic longitude, the direction is undefined and
             ``False`` is returned.
+        - lunar_elong : np.ndarray
+            The lunar elongation angles (Target-Observer-Moon) in degrees, in
+            the range ``[0, 180]``. Only if `do_lunar_elong` is `True`.
         - r_hel, r_obs : np.ndarray
             The heliocentric and observer-centric distances in AU.
         - ra, dec : np.ndarray
@@ -782,6 +808,11 @@ def calc_geometries(
     `ecl2eq` (from `skyloc.keteutils.statevec`), which applies the IAU 1976
     mean obliquity at J2000.0 (23.4392911 deg). This is numerically identical
     to kete's ``Vector.as_equatorial`` method.
+
+    For `lunar_elong`, the Moon position is taken at the observer epoch minus
+    the observer-Moon light time, the same light-time convention as the
+    target states. Two light-time iterations leave a Moon position error of
+    at most about 0.4 mm. Stellar aberration is not applied, as for the targets.
     """
     require_kete()
     if pole is not None and spin is not None:
@@ -862,12 +893,16 @@ def calc_geometries(
     # here: object states are light-time corrected, the observer is at the
     # FOV epoch, obs2obj is their difference and obs2sun = -sun2obs
     # (ecliptic, AU).
+    obs2moon_xyz = None
+    if do_lunar_elong:
+        obs2moon_xyz = _obs2moon_light_time(_obs.jd, sun2obs_xyz, center, _obs.frame)
     core = observer_geometry(
         obs2obj_xyz,
         sun2obj_xyz,
         -sun2obs_xyz,
         alpha=do_alpha,
         dists=do_alpha or do_dists,
+        obs2moon=obs2moon_xyz,
     )
 
     # Identify the leading side using the ecliptic-frame z component of
@@ -876,6 +911,8 @@ def calc_geometries(
     cross_z = sun2obs_xyz[1] * obs2obj_xyz[:, 0] - sun2obs_xyz[0] * obs2obj_xyz[:, 1]
     geoms["elong"] = core["elong"]
     geoms["elong_lead"] = cross_z > 0.0
+    if do_lunar_elong:
+        geoms["lunar_elong"] = core["lunar_elong"]
 
     # Sun-Object-Observer phase angle and distances (AU). If do_alpha=True,
     # distances are always returned (required for alpha).

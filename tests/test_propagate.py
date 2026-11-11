@@ -365,6 +365,53 @@ class TestCalcGeometriesInvariants:
         np.testing.assert_allclose(geoms["elong"], [135.0, 135.0, 180.0])
         np.testing.assert_array_equal(geoms["elong_lead"], [True, False, False])
 
+    def test_lunar_elong_is_default_and_uses_light_time_moon(self):
+        """lunar_elong uses the Moon at the emission epoch, like the targets."""
+        utc_iso = REFERENCE_TIMES_UTC[0]
+        observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
+        jd = observer_state.jd
+        sun2obs = np.array(list(observer_state.pos), dtype=float)
+
+        # Independent reference: iterate the Moon light time to convergence.
+        ltime = 0.0
+        for _ in range(5):
+            moon = kete.spice.get_state("moon", jd - ltime)
+            obs2moon = np.array(list(moon.pos), dtype=float) - sun2obs
+            ltime = np.linalg.norm(obs2moon) / kete.constants.SPEED_OF_LIGHT_AUDAY
+        moon_dir = obs2moon / np.linalg.norm(obs2moon)
+
+        def _state(desig, pos):
+            return kete.State(
+                desig=desig,
+                jd=jd,
+                pos=kete.Vector(list(pos), frame=kete.Frames.Ecliptic),
+                vel=kete.Vector([0.0, 0.0, 0.0], frame=kete.Frames.Ecliptic),
+                center_id=10,
+            )
+
+        target_state = _state_from_reference(utc_iso, "15", desig="15")
+        states = [
+            target_state,
+            _state("toward_moon", sun2obs + 3.0 * moon_dir),
+            _state("away_from_moon", sun2obs - 3.0 * moon_dir),
+        ]
+        ss = kete.SimultaneousStates(states, fov=_wide_fov(observer_state))
+
+        base = calc_geometries(ss, do_lunar_elong=False)
+        assert "lunar_elong" not in base
+        geoms = calc_geometries(ss)
+        assert set(geoms) - set(base) == {"lunar_elong"}
+        for key in base:
+            np.testing.assert_array_equal(geoms[key], base[key])
+
+        obs2target = np.array(list(target_state.pos), dtype=float) - sun2obs
+        cos_le = obs2target @ moon_dir / np.linalg.norm(obs2target)
+        expected = np.rad2deg(np.arccos(np.clip(cos_le, -1.0, 1.0)))
+        # atol 1e-8 deg is the arccos round-off scale of the reference formula.
+        np.testing.assert_allclose(
+            geoms["lunar_elong"], [expected, 0.0, 180.0], atol=1e-8
+        )
+
     def test_sky_motion_is_rate_norm(self):
         utc_iso = REFERENCE_TIMES_UTC[0]
         observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
@@ -542,3 +589,26 @@ class TestCalcGeometriesInvariants:
                 pole=Pole(0.0, 90.0, frame="ecliptic"),
                 spin={"15": Pole(0.0, 90.0, frame="ecliptic")},
             )
+
+
+def test_calc_ephems_lunar_elong_column_is_default():
+    """calc_ephems adds lunar_elong unless lunar_elong=False."""
+    utc_iso = REFERENCE_TIMES_UTC[0]
+    observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
+    geo_fov = _wide_fov(observer_state)
+    states = [_state_from_reference(utc_iso, key) for key in ("4", "15", "433")]
+    geo_ss0 = kete.SimultaneousStates(states, fov=geo_fov)
+    geo_ss = kete.fov.fov_state_check(geo_ss0, [geo_fov], dt_limit=3.0)[0]
+    kwargs = dict(output=None, sort_by=None, compact=False)
+
+    eph, _ = calc_ephems(SMALL_BODY_ORBITS, [geo_ss], lunar_elong=False, **kwargs)
+    assert "lunar_elong" not in eph.columns
+    eph, _ = calc_ephems(SMALL_BODY_ORBITS, [geo_ss], **kwargs)
+    direct = calc_geometries(geo_ss)
+    lunar_by_desig = dict(zip(direct["desig"], direct["lunar_elong"]))
+    np.testing.assert_allclose(
+        eph["lunar_elong"].to_numpy(),
+        [lunar_by_desig[d] for d in eph["desig"]],
+        rtol=0,
+        atol=0,
+    )

@@ -37,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `geometry.obsgeom` primitives.
 - TSIS-1 HSRS solar references (`tsis_full`, `tsis`) with `dflam`
   uncertainty propagation.
+- Lunar elongation: `calc_ephems`, the locators, and `locator_twice` add
+  the Target-Observer-Moon angle `lunar_elong` by default. Pass
+  `lunar_elong=False` to omit it.
 - Ephemeris Plotly plots: extra y-axes for numeric columns and an in-browser
   axis editor. `query-horizons` adds `--quantities`.
 - Documentation site at <https://ysbach.github.io/skyloc/> (Quarto), with

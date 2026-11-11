@@ -51,8 +51,9 @@ def observer_geometry(
     *,
     alpha: bool = True,
     dists: bool = True,
+    obs2moon: ArrayLike | None = None,
 ) -> dict:
-    """Distances, phase angle and solar elongation.
+    """Distances, phase angle, and solar and lunar elongation.
 
     Parameters
     ----------
@@ -67,11 +68,17 @@ def observer_geometry(
         Return ``"r_obs"`` and ``"r_hel"``. `False` omits both keys and,
         when `alpha` is also `False`, skips ``|sun2obj|`` (``|obs2obj|`` is
         always needed for the elongation). Default is `True`.
+    obs2moon : (n, 3) or (3,) array-like, optional
+        Observer -> Moon vector (broadcast over rows, same frame and unit as
+        `obs2obj`). If given, ``"lunar_elong"`` is returned. Default is
+        `None`.
 
     Returns
     -------
     dict
         ``elong`` = Object-Observer-Sun [deg] in ``[0, 180]``, always;
+        ``lunar_elong`` = Object-Observer-Moon [deg] in ``[0, 180]`` if
+        `obs2moon` is given;
         ``alpha`` = Sun-Object-Observer [deg] if requested;
         ``r_obs = |obs2obj|``, ``r_hel = |sun2obj|`` (input length unit)
         if requested.
@@ -83,6 +90,11 @@ def observer_geometry(
     r_obs = np.linalg.norm(o2b, axis=1)
     r_o2s = np.broadcast_to(np.linalg.norm(o2s_in, axis=-1), r_obs.shape)
     out = {"elong": _angle_deg(o2b, o2s, r_obs, r_o2s)}
+    if obs2moon is not None:
+        o2m_in = np.asarray(obs2moon, dtype=np.float64)
+        o2m = np.broadcast_to(o2m_in, o2b.shape)
+        r_o2m = np.broadcast_to(np.linalg.norm(o2m_in, axis=-1), r_obs.shape)
+        out["lunar_elong"] = _angle_deg(o2b, o2m, r_obs, r_o2m)
     if alpha or dists:
         r_hel = np.linalg.norm(s2b, axis=1)
     if alpha:

@@ -78,6 +78,7 @@ def locator_twice(
     use_spice_for_loaded=(True, True),
     *,
     jd0_tol: float = 1e-5,
+    lunar_elong: bool = True,
 ):
     """Simple utility function to run SSOLocator twice
 
@@ -145,6 +146,10 @@ def locator_twice(
         Reused states retain their epoch. This is not a positional accuracy
         guarantee.
 
+    lunar_elong : bool, optional
+        If `True`, add the ``"lunar_elong"`` column (Target-Observer-Moon
+        angle in degrees) to the ephemerides. Default is `True`.
+
     Notes
     -----
     For repeated full-catalog caches, optionally prepare states with
@@ -191,7 +196,10 @@ def locator_twice(
 
     if calc_ephems_crude:
         sl1.calc_ephems(
-            add_obsid=add_obsid, drop_obsindex=drop_obsindex, add_jds=add_jds
+            add_obsid=add_obsid,
+            drop_obsindex=drop_obsindex,
+            add_jds=add_jds,
+            lunar_elong=lunar_elong,
         )
 
     sl2_orb = sl1.orb.loc[sl1.orb_infov_mask].copy()
@@ -216,7 +224,12 @@ def locator_twice(
         include_asteroids=include_asteroids[1],
         use_spice_for_loaded=use_spice_for_loaded[1],
     )
-    sl2.calc_ephems(add_obsid=add_obsid, drop_obsindex=drop_obsindex, add_jds=add_jds)
+    sl2.calc_ephems(
+        add_obsid=add_obsid,
+        drop_obsindex=drop_obsindex,
+        add_jds=add_jds,
+        lunar_elong=lunar_elong,
+    )
 
     return sl1, sl2
 
@@ -391,6 +404,7 @@ class SpiceLocator(Locator):
         output=None,
         overwrite=False,
         spins: Optional[Mapping] = None,
+        lunar_elong: bool = True,
     ) -> None:
         """Calculate ephemerides for SPICE objects in the FOVs.
 
@@ -434,6 +448,10 @@ class SpiceLocator(Locator):
             retarded by light-time are preserved during spin orientation
             evaluation. Sequences or non-mapping inputs raise `TypeError`.
             Default is `None`.
+
+        lunar_elong : bool, optional
+            If `True`, add the ``"lunar_elong"`` column (Target-Observer-Moon
+            angle in degrees). Default is `True`.
         """
         if spins is not None and not isinstance(spins, Mapping):
             raise TypeError(
@@ -452,7 +470,10 @@ class SpiceLocator(Locator):
 
         for idx, _simulstates in enumerate(self.fov_check_simstates):
             geoms = calc_geometries(
-                _simulstates, rates_in_arcsec_per_min=True, spin=spins
+                _simulstates,
+                rates_in_arcsec_per_min=True,
+                spin=spins,
+                do_lunar_elong=lunar_elong,
             )
 
             # For SPICE objects, we don't have H/G magnitudes, use placeholder
@@ -1142,6 +1163,7 @@ class SSOLocator(Locator):
         output=None,
         overwrite=False,
         spins=None,
+        lunar_elong=True,
     ):
         """Calculate ephemerides for the objects in the FOVs.
 
@@ -1161,6 +1183,9 @@ class SSOLocator(Locator):
             `spins` are used. Mapping keys are `"desig"` values; sequences
             are row-aligned to the original constructor `orb`.
 
+        lunar_elong : bool, optional
+            If `True`, add the ``"lunar_elong"`` column (Target-Observer-Moon
+            angle in degrees). Default is `True`.
         """
         if self.fov_check_simstates:
             spice_desigs = set(self._spice_asteroid_orb["desig"])
@@ -1188,6 +1213,7 @@ class SSOLocator(Locator):
                 output=output,
                 overwrite=overwrite,
                 spins=spin_models,
+                lunar_elong=lunar_elong,
             )
             if add_obsid:
                 # Add the observer designations to the ephemerides
@@ -1230,6 +1256,7 @@ def _calc_ephem(
     rates_in_arcsec_per_min=True,
     sort_by=None,
     spins=None,
+    lunar_elong=True,
 ):
     """Calculate the ephemerides for the objects in the FOVs.
 
@@ -1256,6 +1283,9 @@ def _calc_ephem(
         Spin/pole models keyed by object designation. If provided,
         matching objects receive sub-observer/sub-solar point columns.
 
+    lunar_elong : bool, optional
+        If `True`, add the ``"lunar_elong"`` column. Default is `True`.
+
     """
     # NOTE: This is generally a very fast function compared to other SSO
     #   related calculations. I did not put much effort into optimizing it.
@@ -1273,6 +1303,7 @@ def _calc_ephem(
         simulstates,
         rates_in_arcsec_per_min=rates_in_arcsec_per_min,
         spin=geometry_spins,
+        do_lunar_elong=lunar_elong,
     )
     # Ensure designations match orb (e.g., "vesta" -> "4")
     geoms["desig"] = [map_spice_name_to_desig(d) for d in geoms["desig"]]
@@ -1401,6 +1432,7 @@ def calc_ephems(
     output="eph.parq",
     overwrite=False,
     spins=None,
+    lunar_elong=True,
     **kwargs,
 ):
     """Calculate ephemerides for the objects in the FOV.
@@ -1455,6 +1487,10 @@ def calc_ephems(
         Spin/pole models keyed by object designation. If provided,
         matching objects receive sub-observer/sub-solar point columns.
 
+    lunar_elong : bool, optional
+        If `True`, add the ``"lunar_elong"`` column (Target-Observer-Moon
+        angle in degrees). Default is `True`.
+
     **kwargs : dict, optional
         Additional keyword arguments to pass to `pandas.DataFrame.to_parquet()`.
 
@@ -1484,6 +1520,9 @@ def calc_ephems(
             decreasing longitude (trailing). If the Sun and target are exactly
             collinear in ecliptic longitude, the direction is undefined and
             ``False`` is returned.
+        - lunar_elong :
+            The lunar elongation angles (Target-Observer-Moon) in degrees, in
+            the range ``[0, 180]``. Only if `lunar_elong` is `True`.
         - r_hel, r_obs :
             The heliocentric and observer-centric distances in AU.
         - ra, dec :
@@ -1534,6 +1573,7 @@ def calc_ephems(
             rates_in_arcsec_per_min=rates_in_arcsec_per_min,
             sort_by=None,
             spins=spins,
+            lunar_elong=lunar_elong,
         )
         eph["obsindex"] = idx
         if add_jds:

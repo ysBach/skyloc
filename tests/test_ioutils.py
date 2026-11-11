@@ -797,6 +797,25 @@ class TestParseCompactEphem:
 
         assert list(compacted.columns) == cols_before
 
+    def test_elongations_round_trip_at_quantization(self):
+        """elong and lunar_elong use the same 1/360 deg quantization."""
+        from skyloc.ioutils.ephemeris import (
+            EPH_DTYPES_BASE,
+            compact_ephem_parq_cols,
+            parse_compact_ephem,
+        )
+
+        original = pd.DataFrame(
+            {"elong": [0.0, 90.0011, 179.9], "lunar_elong": [12.3456, np.nan, 180.0]}
+        )
+        compacted = compact_ephem_parq_cols(original, EPH_DTYPES_BASE)
+        assert compacted["lunar_elong*360"].dtype == np.uint16
+        recovered = parse_compact_ephem(compacted, dtypes=EPH_DTYPES_BASE)
+        for col in ("elong", "lunar_elong"):
+            np.testing.assert_allclose(
+                recovered[col].to_numpy(), original[col].to_numpy(), atol=0.5 / 360
+            )
+
 
 # Import pandas for ephemeris tests
 import pandas as pd
