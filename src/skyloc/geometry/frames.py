@@ -5,9 +5,9 @@ from numpy.typing import ArrayLike
 
 __all__ = ["ecl2eq", "eq2ecl", "eq2gal", "gal2eq"]
 
-# IAU 1976 mean obliquity of the ecliptic at J2000.0 (degrees).
-# Numerically identical to the value used by kete Vector.as_equatorial.
-_ECL_OBLIQUITY_DEG = 23.4392911
+# IAU 1976 mean obliquity of the ecliptic at J2000.0, 84381.448 arcsec. SPICE
+# uses this value for its ECLIPJ2000 frame (NAIF frames.req).
+_ECL_OBLIQUITY_DEG = 84381.448 / 3600
 _COS_EPS = np.cos(np.deg2rad(_ECL_OBLIQUITY_DEG))
 _SIN_EPS = np.sin(np.deg2rad(_ECL_OBLIQUITY_DEG))
 
@@ -33,7 +33,7 @@ _R_EQ2GAL = np.array(
 def ecl2eq(xyz: ArrayLike) -> np.ndarray:
     """Rotate ecliptic J2000 Cartesian coordinates to equatorial J2000.
 
-    Applies the IAU 1976 mean obliquity rotation, 23.4392911 degrees
+    Applies the IAU 1976 mean obliquity rotation, 84381.448 arcsec
     around the x-axis. The operation preserves input units.
 
     Parameters
