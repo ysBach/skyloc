@@ -476,6 +476,8 @@ def fov_state_check(
         return kete.fov.fov_state_check(
             states, fovs, include_asteroids=include_asteroids, non_gravs=non_gravs
         )
+    # kete_ipac reads the object states as ecliptic, whatever their frame.
+    states = [state.as_ecliptic for state in states]
     dt_limit_kwarg = {} if dt_limit is None else {"dt_limit": dt_limit}
     return kete.fov.fov_state_check(
         states, fovs, include_asteroids=include_asteroids, **dt_limit_kwarg
