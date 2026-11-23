@@ -37,7 +37,7 @@ pip install 'skyloc[kete]'
 ```
 
 Use `skyloc[full]` when an exploratory notebook also needs the plotting and
-widget dependencies. Package requirements select the supported kete 1.x
+widget dependencies. Package requirements select the supported kete_ipac (v1.x)
 series.
 
 ## Documentation scope

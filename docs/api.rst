@@ -46,10 +46,10 @@ Locators still take the same ``orb``. Pass the returned object using
 states only at matching epochs; other epochs start from orbital elements.
 Set ``jd0_tol=tol_days`` on ``locator_twice`` or
 ``SSOLocator.propagate_n_body``. The two-pass wrapper uses that value for
-both passes; ``jd0_tol=0`` disables epoch-based reuse. Catalog calls use
+both stages; ``jd0_tol=0`` disables epoch-based reuse. Catalog calls use
 ``overwrite=True`` to force recomputation.
 Keep the catalog's default force settings, the fetched ``m_ng``, and the
-locator defaults when following this example. A reused first pass then
+locator defaults when following this example. A reused first stage then
 includes asteroid perturbations too. Custom force masks/settings need
 matching locator configuration. The
 :download:`complete optional workflow guide <quarto/guides/cached-orb-propagator.qmd>`
@@ -57,8 +57,8 @@ shows the FOV epoch and handoff explicitly.
 
 Epochs are Julian dates in TDB. The constructor prepares source states and
 comet-force parameters once. Construct a new catalog when these inputs or
-the propagation settings change. The five SPICE asteroid perturbers are
-excluded by their exact SBDB numbers. The catalog rejects names and SPICE IDs
+the propagation settings change. The major asteroids (the five asteroid
+perturbers of kete) are excluded by their exact SBDB numbers. The catalog rejects names and SPICE IDs
 for those five bodies; use SBDB numbers such as ``"1"`` for Ceres. Keep the
 full orbit table when passing
 these states to ``locator_twice``, which handles those asteroids separately.
@@ -67,7 +67,8 @@ An empty n-body catalog returns ``None`` without writing a cache.
 ``load_cache`` checks source identity, force settings, Kete version, object
 coverage, and epoch. It returns ``None`` for missing or incompatible caches;
 permission and other I/O errors raise. Pass ``jd=target_jd`` to require that
-epoch, or omit it to load a compatible warm start. In-memory seeds must come
+epoch, or omit it to load a compatible cache at its stored epoch. In-memory
+``initial_states`` must come
 from the same catalog; their provenance cannot be inferred from vectors alone.
 Suppressed NaN states remain failed through chained propagation.
 
@@ -87,7 +88,7 @@ Kete defines the table layout. PyArrow preserves that table while adding the
 metadata; saving costs one additional table read/write. Atomic replacement
 does not guarantee power-loss durability. Concurrent writers to the same
 path are unsupported. Changing SPICE kernels or an unversioned local Kete
-build requires manually regenerating caches and discarding warm starts.
+build requires manually regenerating caches.
 
 Thermal spin geometry
 ---------------------

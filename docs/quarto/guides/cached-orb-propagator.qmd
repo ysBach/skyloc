@@ -17,7 +17,7 @@ used by locators.
 |---|---|---|
 | **Setup** | Kete, SPICE kernels, prepared `fovs` | Construct `sloc.FOVCollection(fovs)` and choose target epoch |
 | **Catalog** | Full `orb` table and aligned `m_ng` mask | Instantiate `sloc.CachedOrbPropagator(orb, m_ng)` |
-| **Propagation** | Target epoch (TDB Julian date), output path | Call `catalog.propagate(...)` to obtain `SimultaneousStates` |
+| **Propagation** | Target epoch (TDB Julian date), output path | Call `CachedOrbPropagator.propagate(...)` to obtain `SimultaneousStates` |
 | **Locator** | `fovc`, `orb`, `simstates=states`, matching `jd0` | Pass to `sloc.locator_twice` or `sloc.SSOLocator` for field filtering |
 
 ## Fetch, prepare, and reuse
@@ -31,7 +31,7 @@ import skyloc as sloc
 
 orb, m_ng = sloc.fetch_orb(output="orb_sbdb.parq")
 fovc = sloc.FOVCollection(fovs)
-target_jd = float(np.mean(fovc.fov_jds))  # TDB; first-pass epoch
+target_jd = float(np.mean(fovc.fov_jds))  # TDB; first-stage epoch
 
 catalog = sloc.CachedOrbPropagator(orb, m_ng)
 states = catalog.propagate(target_jd, output="current.parq")
@@ -64,9 +64,9 @@ Suppressed propagation failures may produce NaN states.
 The example hands off the same `orb` and the fetched `m_ng`. A matching-epoch
 locator pass reuses the states; at another epoch it starts from orbital
 elements. The catalog includes asteroid perturbations by default, so a reused
-first pass includes them too.
+first stage includes them too.
 
-Keep force settings consistent for each pass that reuses states. The locator
+Keep force settings consistent for each stage that reuses states. The locator
 does not check the catalog fingerprint and silently omits missing cached
 objects. Pass the catalog-validated object, not an unchecked cache path.
 
@@ -85,9 +85,9 @@ sl1, sl2 = sloc.locator_twice(
 
 Tolerance rules:
 
-- `catalog.load_cache(path, jd=target_jd, jd_tol=tol_days)` accepts the same tolerance.
+- `CachedOrbPropagator.load_cache(path, jd=target_jd, jd_tol=tol_days)` accepts the same tolerance.
 - Catalog tolerances must be finite and positive; use `overwrite=True` to force recomputation.
-- `locator_twice` uses the same `jd0_tol` for both passes. Setting it to `0` disables the in-memory epoch shortcut, but not loading an existing output disk cache.
+- `locator_twice` uses the same `jd0_tol` for both stages. Setting it to `0` disables the in-memory epoch shortcut, but not loading an existing output disk cache.
 - Negative or nonfinite tolerance values raise an exception.
 
 Reuse requires `abs(stored_jd - requested_jd) < tol`; reused states retain
@@ -98,7 +98,7 @@ check keeps its own `1e-5` day tolerance, regardless of your reuse setting.
 
 ### Major perturbers
 
-The five SPICE asteroid perturbers are excluded by their exact SBDB numbers.
+The major asteroids (the five asteroid perturbers of kete) are excluded by their exact SBDB numbers.
 The catalog rejects names and SPICE IDs for those five bodies; use SBDB numbers such as `"1"` for Ceres.
 Keep the full orbit table when passing `states` to `locator_twice`, which
 handles those asteroids separately with `drop_major_asteroids=True`.
@@ -106,22 +106,22 @@ handles those asteroids separately with `drop_major_asteroids=True`.
 ## Continue from a previous epoch (optional)
 
 Catalog propagation starts from the orbital elements unless you supply
-`initial_states`. To use a compatible disk warm start:
+`initial_states`. To start from a compatible saved cache:
 
 ```python
-seed = catalog.load_cache("previous.parq")
+cached = catalog.load_cache("previous.parq")
 states = catalog.propagate(
     next_jd,
     output="next.parq",
-    initial_states=None if seed is None else seed.states,
+    initial_states=None if cached is None else cached.states,
 )
 ```
 
 Continuation constraints:
 
 - `next_jd` is a TDB Julian date.
-- Explicit seeds must cover the catalog exactly once; invalid coverage raises.
-- Use seeds from matching orbital inputs and force settings. Coverage is checked, but bare vectors cannot establish provenance.
+- Explicit `initial_states` must cover the catalog exactly once; invalid coverage raises.
+- Use `initial_states` from matching orbital inputs and force settings. Coverage is checked, but bare vectors cannot establish provenance.
 - Suppressed NaN states remain failed through the continuation chain.
 
 ## Move or copy one cache file
@@ -132,7 +132,7 @@ without companion JSON files or dedicated directories. Kete reads it directly.
 
 Metadata and compatibility behaviors:
 
-- `load_cache(path)` accepts a compatible warm start at its stored epoch.
+- `load_cache(path)` accepts a compatible cache at its stored epoch.
 - `load_cache(path, jd=target_jd)` also requires the requested epoch within tolerance.
 - Missing or incompatible embedded metadata causes recomputation.
 - Permission and other I/O errors raise.
@@ -152,4 +152,31 @@ Safe write and recovery behavior:
 
 - **Concurrency**: exactly one writer per output path.
 - **Durability**: no power-loss durability guarantee.
-- **Cache identity**: includes Kete's package version, but not kernel contents or unversioned local Kete edits. After changing kernels or unversioned Kete code, discard old caches and warm starts before recomputing.
+- **Cache identity**: includes Kete's package version, but not kernel contents or unversioned local Kete edits. After changing kernels or unversioned Kete code, discard old caches before recomputing.
+
+## Choose a Kete version
+
+Use `pip install 'skyloc[kete]'` for kete (>=3.3). The `full` extra
+includes it. From a Skyloc checkout, install the Caltech-IPAC fork at v1.1.4
+with uv. The fork requires Python 3.9–3.13 and a Rust toolchain.
+
+```sh
+UV_PROJECT_ENVIRONMENT=.venv-ipac uv sync --python 3.13 --extra kete_ipac
+```
+
+For pip, use the explicit Git install in the installation guide. The
+published extra alone selects the kete_ipac (v1.x) package from PyPI. Both
+branches import as `kete`, so use one branch per environment.
+
+In `locator_twice`, both stages find objects with the kete FOV check. The
+`locator_twice` docstring describes how this check moves the objects with
+each kete version.
+
+kete_ipac (v1.x) applies non-gravitational forces when it propagates to the
+start epoch, but its FOV check does not apply them. With cached states, the
+requested forces apply only from the supplied start epoch onward.
+Use a cache built with the intended forces, or set `jd0_tol=0` to propagate
+from the orbital elements again.
+
+Native saved file formats are version-specific, and kete (>=3.3) cannot save
+or load an `FOVList`.

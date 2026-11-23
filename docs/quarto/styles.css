@@ -14,3 +14,8 @@ main li {
 pre.sourceCode {
   border-left: 3px solid #2780e3;
 }
+
+main code a.api-symbol {
+  color: var(--bs-link-color);
+  text-decoration: underline;
+}

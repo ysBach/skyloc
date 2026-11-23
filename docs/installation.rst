@@ -37,14 +37,32 @@ Install from source
 Optional Extras
 ---------------
 
-**kete** — n-body orbit propagation (Caltech IPAC version):
+**kete** — the default extra for N-body orbit propagation. It installs
+kete (>=3.3) and is also included in ``skyloc[full]``.
 
 .. code-block:: bash
 
-   pip install skyloc[kete]
+   pip install 'skyloc[kete]'
 
-   # or from source (v1.x required, NOT v2+):
-   pip install git+https://github.com/Caltech-IPAC/kete.git
+**kete_ipac** — the Caltech-IPAC fork at v1.1.4 when using uv from a Skyloc
+checkout. This fork requires Python 3.9–3.13 and a Rust toolchain.
+
+.. code-block:: bash
+
+   UV_PROJECT_ENVIRONMENT=.venv-ipac uv sync --python 3.13 --extra kete_ipac
+
+For pip, specify the Git source explicitly. The published extra alone
+selects the kete_ipac (v1.x) package from PyPI.
+Set the build backend to use PyO3 for the Git install. The uv command above
+sets this option automatically.
+
+.. code-block:: bash
+
+   pip install --config-settings='build-args=--bindings pyo3 --features kete_core/pyo3' 'kete @ git+https://github.com/Caltech-IPAC/kete.git@v1.1.4'
+   pip install 'skyloc[kete_ipac]'
+
+Both branches install and import as ``kete``. Use separate environments for
+the upstream and legacy branches.
 
 **plotly** — interactive HTML ephemeris plots:
 

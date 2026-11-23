@@ -62,24 +62,32 @@ This provides access to utility functions, SPICE tools, and other features that 
 
 `pqfilt>=0.4.0` is installed with Skyloc and provides expression filtering.
 
-### Full Installation (with kete)
+### Installation with Kete
 
-For full functionality including FOV analysis and SSO propagation:
-
-```bash
-pip install skyloc[kete]
-```
-
-Or install kete separately:
+For FOV analysis and SSO propagation, use the default Kete extra. It installs
+kete (>=3.3) and is also included in `skyloc[full]`.
 
 ```bash
-pip install "kete>=1.0.8,<2.0"
+pip install 'skyloc[kete]'
 ```
 
-**Important Notes**:
-- This requires **kete version 1.x** from [Caltech IPAC](https://github.com/Caltech-IPAC/kete), NOT the original "kete" package. This is unfortunately due to historic reasons.
-- Installing `kete` requires Rust compilation which can take significant time and disk space
-- Version constraint: `>=1.0.8, <2.0.0`
+From a Skyloc checkout, use uv to install the Caltech-IPAC fork at v1.1.4.
+This fork requires Python 3.9–3.13 and a Rust toolchain.
+
+```bash
+UV_PROJECT_ENVIRONMENT=.venv-ipac uv sync --python 3.13 --extra kete_ipac
+```
+
+For pip, specify the Git source explicitly. The published extra alone
+selects the kete_ipac (v1.x) package from PyPI.
+
+```bash
+pip install --config-settings='build-args=--bindings pyo3 --features kete_core/pyo3' 'kete @ git+https://github.com/Caltech-IPAC/kete.git@v1.1.4'
+pip install 'skyloc[kete_ipac]'
+```
+
+Both branches install and import as `kete`. The uv command above keeps the
+IPAC build in `.venv-ipac`.
 
 ## Features
 

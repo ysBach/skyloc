@@ -1,6 +1,30 @@
+filters:
+  - _filters/api-links.lua
+
+api-links:
+  aliases:
+    sloc: skyloc
+  reexports:
+    skyloc.FOVCollection: skyloc.keteutils.fov.FOVCollection
+    skyloc.FastTanSipWCS: skyloc.ioutils.wcs.FastTanSipWCS
+    skyloc.ioutils.FastTanSipWCS: skyloc.ioutils.wcs.FastTanSipWCS
+    skyloc.CachedOrbPropagator: skyloc.keteutils.propagate.CachedOrbPropagator
+    skyloc.SBDBQuery: skyloc.jplsbdb.SBDBQuery
+    skyloc.SSOLocator: skyloc.core.SSOLocator
+    skyloc.SpiceLocator: skyloc.core.SpiceLocator
+    skyloc.calc_ephems: skyloc.core.calc_ephems
+    skyloc.download_jpl_de: skyloc.jplhorizons.download_jpl_de
+    skyloc.fetch_orb: skyloc.query.fetch_orb
+    skyloc.get_solspect: skyloc.solspect.get_solspect
+    skyloc.horizons_quick: skyloc.jplhorizons.horizons_quick
+    skyloc.locator_twice: skyloc.core.locator_twice
+    skyloc.make_nongravs_models: skyloc.keteutils.propagate.make_nongravs_models
+    skyloc.solspect_addcols: skyloc.solspect.solspect_addcols
+
 project:
   type: website
   output-dir: _site
+  post-render: _scripts/link_api.py
   render:
     - '**/*.qmd'
     - notebooks/*.ipynb
@@ -142,7 +166,10 @@ quartodoc:
       contents:
         - name: keteutils.propagate.CachedOrbPropagator
           members: [__init__, load_cache, propagate]
+        - keteutils.propagate.calc_geometries
         - keteutils.propagate.nongrav_parameters
+        - keteutils.propagate.make_nongravs_models
+        - core.locator_twice
         - name: core.SSOLocator
           members: [__init__, orb, states_from_orb, propagate_n_body, fov_state_check, calc_ephems, eph_obsids]
         - core.SpiceLocator
@@ -150,7 +177,14 @@ quartodoc:
         - core.calc_ephems
         - name: keteutils.fov.FOVCollection
           members: [__init__, fov_jds_by_desig, mask_by_desig, save, load]
+    - title: SPICE utilities
+      contents:
+        - spicetools.timeutil.times2et
+        - spicetools.kernelutil.make_meta
+    - title: Logging
+      contents:
+        - logging.set_log_level
   renderer:
-    style: markdown
+    style: _renderer.py
     display_name: short
     table_style: description-list
