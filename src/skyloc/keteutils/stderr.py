@@ -12,11 +12,8 @@ file descriptor 2, such as messages emitted by compiled C libraries or Rust's
 import sys
 from contextlib import contextmanager
 
-from ._util import get_kete_loaded_objects
-
 __all__ = [
     "filter_stderr",
-    "filter_stderr_kete_loaded_asteroids",
 ]
 
 
@@ -81,22 +78,3 @@ def filter_stderr(filter_startswith):
         yield
     finally:
         sys.stderr = original_stderr
-
-
-def filter_stderr_kete_loaded_asteroids():
-    """Return a :func:`filter_stderr` context manager for loaded asteroids.
-
-    Builds filter prefixes from the 5 loaded asteroid designations so that
-    kete's Rust-level ``"Impact detected between ..."`` warnings for
-    self-colliding perturber asteroids are silently suppressed.
-
-    Returns
-    -------
-    contextmanager
-        A context manager that filters asteroid-impact stderr messages.
-    """
-    cache = get_kete_loaded_objects()
-    filter_startswith = []
-    for astnum_str in cache['asteroids']:
-        filter_startswith.append(f'Impact detected between (Name("{astnum_str}"))  ')
-    return filter_stderr(filter_startswith)
