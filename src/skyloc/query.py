@@ -1,8 +1,9 @@
 import logging
+import os
+import tempfile
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from pathlib import Path
-from warnings import warn
 
 import numpy as np
 import pandas as pd
@@ -29,12 +30,6 @@ def _normalize_desigs(desigs):
             return
 
         if isinstance(value, (str, bytes, np.str_)):
-            s = str(value).strip()
-            if s:
-                flat.append(s)
-            return
-
-        if isinstance(value, Mapping):
             s = str(value).strip()
             if s:
                 flat.append(s)
@@ -213,12 +208,9 @@ def fetch_orb(
             filters=filters,
             strict_column_match=strict_column_match,
         )
-        m_ng = (
-            ((orb["A1"] != 0.0) & ~pd.isna(orb["A1"]))
-            | ((orb["A2"] != 0.0) & ~pd.isna(orb["A2"]))
-            | ((orb["A3"] != 0.0) & ~pd.isna(orb["A3"]))
-            | ((orb["DT"] != 0.0) & ~pd.isna(orb["DT"]))
-        )
+        # Absent non-gravitational columns count as zero.
+        ng_cols = [col for col in ("A1", "A2", "A3", "DT") if col in orb.columns]
+        m_ng = orb[ng_cols].fillna(0.0).ne(0.0).any(axis=1)
     else:
         raise ValueError(
             f"Server {server} is not supported. Only 'jplsbdb' is available."
@@ -227,7 +219,7 @@ def fetch_orb(
     logger.info("Loaded %d objects (%d columns)", orb.shape[0], orb.shape[1])
 
     # Expensive stats only at DEBUG level
-    if logger.isEnabledFor(10):  # logging.DEBUG = 10
+    if logger.isEnabledFor(logging.DEBUG):
         n_ng = np.sum(m_ng)
         logger.debug("Latest soln_date [US/Pacific]: %s", orb["soln_date"].max())
         logger.debug("Grav: %d | Non-grav: %d", orb.shape[0] - n_ng, n_ng)
@@ -378,15 +370,12 @@ def _query_single_orb_by_search(
 
     Returns
     -------
-    status : {"ok", "not_found", "error"}
+    status : {"ok", "not_found", "ambiguous", "error"}
     row : dict or None
     err : str or None
     """
-    try:
-        from astroquery.jplsbdb import SBDB
-    except Exception as e:
-        warn(f"astroquery.jplsbdb unavailable for single-object fallback: {e}")
-        return "error", None, str(e)
+
+    from astroquery.jplsbdb import SBDB
 
     try:
         obj = SBDB.query(
@@ -429,13 +418,20 @@ def _query_single_orb_by_search(
                 return np.nan
 
     objinfo = obj.get("object", {})
+    if not objinfo.get("des"):
+        message = obj.get("message") or "SBDB returned no resolved object."
+        if str(obj.get("code")) == "300":
+            return "ambiguous", None, message
+        if str(obj.get("code")) == "200":
+            return "not_found", None, message
+        return "error", None, message
     phys = obj.get("phys_par", {})
     orbit = obj.get("orbit", {})
     elems = orbit.get("elements", {})
     mpars = orbit.get("model_pars") or {}
 
     row = {
-        "desig": objinfo.get("des", desig),
+        "desig": objinfo["des"],
         "kind": objinfo.get("kind"),
         "prefix": objinfo.get("prefix"),
         "neo": objinfo.get("neo"),
@@ -459,7 +455,7 @@ def _query_single_orb_by_search(
         "lon_node": _to_float(elems.get("om"), unit="deg"),
         "peri_arg": _to_float(elems.get("w"), unit="deg"),
         "peri_time": _to_float(elems.get("tp"), unit="d"),
-        "class": orbit.get("class") or objinfo.get("class"),
+        "class": (objinfo.get("orbit_class") or {}).get("code"),
         "soln_date": orbit.get("soln_date"),
         "condition_code": orbit.get("condition_code"),
         "rms": _to_float(orbit.get("rms")),
@@ -589,9 +585,15 @@ def _fetch_orb_sbdb(
             neo2bool=neo2bool,
             pha2bool=pha2bool,
             twobody2bool=twobody2bool,
-            drop_impacted=drop_impacted,
-            drop_unreliable=drop_unreliable,
+            drop_impacted=False,
+            drop_unreliable=False,
             cols2kete=True,
+        )
+        # Drop every changed designation from the old catalog before the new
+        # rows are filtered, so a rejected new row also removes its old row.
+        orb = orb[~orb["desig"].isin(new_orb["desig"])]
+        new_orb = sanitize_sbdb(
+            new_orb, drop_impacted=drop_impacted, drop_unreliable=drop_unreliable
         )
 
         # === Append new entries to the existing DataFrame
@@ -608,8 +610,18 @@ def _fetch_orb_sbdb(
             if col in orb.columns and orb[col].dtype == object:
                 orb[col] = orb[col].isin(_truthy)
 
-        # Save the updated DataFrame to the parquet file (overwriting the old one)
-        orb.to_parquet(str(output), engine=engine, compression=compression)
+        # Save the updated DataFrame to the parquet file (overwriting the old one).
+        # Write a temporary file first, so a failed write keeps the old file.
+        fd, tmp_path = tempfile.mkstemp(
+            dir=output.parent, prefix=f".{output.name}.", suffix=".tmp"
+        )
+        os.close(fd)
+        try:
+            orb.to_parquet(tmp_path, engine=engine, compression=compression)
+            os.replace(tmp_path, output)
+        except BaseException:
+            Path(tmp_path).unlink(missing_ok=True)
+            raise
 
     # Finally, read and return the DataFrame for consistency
     if isinstance(

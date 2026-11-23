@@ -1,32 +1,34 @@
 """Tests for skyloc.query convenience helpers."""
 
+import warnings
+from datetime import datetime
+
+import astroquery
+import kete
 import numpy as np
+import pandas as pd
 import pytest
 import requests
 from astropy import units as u
 from astropy.table import Table
 from astropy.time import Time
 
-from skyloc.jplhorizons import horizons_quick
 import skyloc.query as query
+from skyloc.core import SSOLocator
+from skyloc.jplhorizons import horizons_quick
+from skyloc.keteutils.propagate import nongrav_parameters
 from tests.ephemeris_reference import (
+    ANGLE_ATOL_DEG,
+    DIST_ATOL_AU,
     HORIZONS_REFERENCES,
-    HORIZONS_ANGLE_COLS,
-    HORIZONS_DISTANCE_COLS,
-    HORIZONS_MAG_COLS,
-    HORIZONS_PA_COLS,
-    HORIZONS_RATE_COLS,
-    QUERY_ANGLE_ATOL_DEG,
-    QUERY_DIST_ATOL_AU,
-    QUERY_MAG_ATOL,
-    QUERY_SKYMOT_ATOL_DEG,
     QUERY_VEL_ATOL_AU_PER_DAY,
     REFERENCE_TIMES_UTC,
+    SKYMOT_ATOL_DEG,
     TARGET_KEYS,
     _angle_delta_deg,
+    _sun_observer,
     _to_tdb_jd,
-    reference_horizons_ephemeris,
-    reference_state,
+    _wide_fov,
 )
 
 
@@ -38,6 +40,93 @@ HORIZONS_EPHEM_CONTEXT = {
     }
     for target_key, target_ref in HORIZONS_REFERENCES["targets"].items()
 }
+
+
+def _parse_soln_date(s):
+    if not s:
+        return None
+    s = str(s).strip()
+    for fmt in (
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%b-%d_%H:%M:%S",
+        "%Y-%m-%d_%H:%M:%S",
+        "%Y-%b-%d %H:%M:%S",
+    ):
+        try:
+            return datetime.strptime(s, fmt)
+        except ValueError:
+            pass
+    return s
+
+
+@pytest.fixture(scope="module")
+def live_sbdb_orbits():
+    """Fetch live SBDB orbital elements and warn once per updated solution/model."""
+    targets = ("4", "15", "433", "C/2025 A6")
+    try:
+        with astroquery.cache_conf.set_temp("cache_timeout", 0):
+            norm_orb = query.query_orb_by_desig(
+                list(targets), drop_impacted=False, drop_unreliable=False
+            )
+    except requests.exceptions.RequestException as exc:
+        pytest.skip(f"SBDB network query unavailable: {exc}")
+
+    norm_orb["desig"] = norm_orb["desig"].replace({"2025 A6": "C/2025 A6"})
+    assert sorted(norm_orb["desig"]) == sorted(targets)
+    for idx, row in norm_orb.iterrows():
+        desig = row["desig"]
+        frozen = HORIZONS_REFERENCES["targets"][desig]
+        stored_orb = frozen["orbit"]
+        stored_model = nongrav_parameters(pd.DataFrame([stored_orb]))[0] or {}
+        live_model = nongrav_parameters(norm_orb.loc[[idx]])[0] or {}
+        changes = [
+            f"{key}: {stored_model.get(key)} -> {live_model.get(key)}"
+            for key in sorted(stored_model.keys() | live_model.keys())
+            if stored_model.get(key) != live_model.get(key)
+        ]
+        same_epoch = stored_orb["epoch"] == row["epoch"]
+        if same_epoch:
+            changes.extend(
+                f"{key}: {stored_orb[key]} -> {row[key]}"
+                for key in (
+                    "ecc",
+                    "peri_dist",
+                    "incl",
+                    "lon_node",
+                    "peri_arg",
+                    "peri_time",
+                )
+                if stored_orb[key] != row[key]
+            )
+        for key in ("H", "G", "M1", "M2", "K1", "K2", "PC"):
+            v_stored = stored_orb.get(key, np.nan)
+            v_live = row[key] if key in row.index else np.nan
+            s_nan = pd.isna(v_stored)
+            l_nan = pd.isna(v_live)
+            if s_nan and l_nan:
+                continue
+            if s_nan != l_nan or not np.isclose(float(v_stored), float(v_live)):
+                changes.append(f"{key}: {v_stored} -> {v_live}")
+        source = f"JPL#{row['orbit_id']}"
+        if (
+            source != frozen["source"]
+            or _parse_soln_date(row["soln_date"])
+            != _parse_soln_date(frozen["solution_date"])
+            or changes
+        ):
+            detail = "; ".join(changes)
+            if not same_epoch:
+                detail += (
+                    f"; different osculation epochs: {stored_orb['epoch']} -> "
+                    f"{row['epoch']} JD TDB"
+                )
+            warnings.warn(
+                f"Updated orbit inputs for {desig}: {frozen['source']} -> {source}. "
+                f"{detail.strip('; ')}",
+                stacklevel=2,
+            )
+
+    return norm_orb
 
 
 def test_query_orb_by_desig_queries_only_requested_designations(monkeypatch):
@@ -105,13 +194,31 @@ def test_query_orb_by_desig_strict_raises_on_missing(monkeypatch):
         )
 
 
+@pytest.mark.parametrize("code", ["200", "300"])
+def test_single_object_search_requires_a_resolved_object(monkeypatch, code):
+    from astroquery.jplsbdb import SBDB
+
+    response = {"code": code, "message": "No unique match"}
+    calls = []
+
+    def search(*args, **kwargs):
+        calls.append(args)
+        return response
+
+    monkeypatch.setattr(SBDB, "query", search)
+    with pytest.raises(ValueError, match="requested"):
+        query.query_orb_by_desig("candidate", strict=True, drop_unreliable=False)
+    assert len(calls) == 1
+    assert query.query_orb_by_desig("candidate", drop_unreliable=False).empty
+
+
 def test_query_orb_by_desig_maps_fitted_jpl_comet_law(monkeypatch):
     """One-object SBDB queries preserve fitted JPL comet-law parameters."""
     from astroquery.jplsbdb import SBDB
 
     def fake_query(*args, **kwargs):
         return {
-            "object": {"des": "C/CO2 law", "kind": "c"},
+            "object": {"des": "C/CO2 law", "kind": "c", "orbit_class": {"code": "HYP"}},
             "orbit": {
                 "elements": {},
                 "model_pars": {
@@ -140,6 +247,7 @@ def test_query_orb_by_desig_maps_fitted_jpl_comet_law(monkeypatch):
         twobody2bool=False,
     )
 
+    assert orb.loc[0, "class"] == "HYP"
     np.testing.assert_array_equal(
         orb.loc[0, ["alpha", "r_0", "m", "n", "k"]],
         [1.0, 1.0, 2.0, 0.0, 0.0],
@@ -208,6 +316,88 @@ def test_query_orb_by_desig_forwards_fitted_jpl_comet_law_to_kete(monkeypatch):
         "n": 0.0,
         "k": 0.0,
     }
+
+
+_SBDB_TEST_FIELDS = [
+    "pdes",
+    "prefix",
+    "soln_date",
+    "two_body",
+    "H",
+    "G",
+    "M1",
+    "M2",
+    "K1",
+    "K2",
+    "PC",
+    "e",
+]
+
+
+def _sbdb_payload(rows, fields=_SBDB_TEST_FIELDS):
+    return {"signature": {"version": "1.0"}, "fields": fields, "data": rows}
+
+
+class _SBDBResponse:
+    """Stand-in for `requests.Response` that returns a fixed JSON payload."""
+
+    def __init__(self, payload):
+        self._payload = payload
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self._payload
+
+
+def test_fetch_orb_refresh_drops_rejected_and_adds_admitted_rows(tmp_path, monkeypatch):
+    """A changed row that the filter rejects removes its old row; a new row is added."""
+    from skyloc import jplsbdb
+
+    def row(desig, soln_date, two_body):
+        mags = ["15.0", "0.15", None, None, None, None, None]
+        return [desig, "A", soln_date, two_body, *mags, "0.1"]
+
+    old = _sbdb_payload([row("A", "2020-01-01", "F"), row("C", "2020-01-01", "F")])
+    # "A" changed and is now a two-body orbit (rejected); "B" is new.
+    new = _sbdb_payload([row("A", "2026-01-01", "T"), row("B", "2026-01-01", "F")])
+    pdes = _sbdb_payload([["A"], ["B"], ["C"]], fields=["pdes"])
+
+    def fake_get(url, params, timeout):
+        if params.get("fields") == "pdes":
+            return _SBDBResponse(pdes)
+        return _SBDBResponse(new if "sb-cdata" in params else old)
+
+    monkeypatch.setattr(jplsbdb.requests, "get", fake_get)
+    path = tmp_path / "orb.parq"
+    query._fetch_orb_sbdb(output=path, fields=_SBDB_TEST_FIELDS)
+    refreshed = query._fetch_orb_sbdb(
+        output=path, update_output=True, fields=_SBDB_TEST_FIELDS
+    )
+
+    assert sorted(refreshed["desig"]) == ["B", "C"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["orb.parq"]
+
+
+def test_fetch_orb_without_nongrav_columns(tmp_path, monkeypatch):
+    """Absent non-gravitational columns count as zero in `m_ng`."""
+    from skyloc import jplsbdb
+
+    payload = _sbdb_payload([["1", "0.1"], ["2", "0.2"]], fields=["pdes", "e"])
+    monkeypatch.setattr(
+        jplsbdb.requests, "get", lambda *args, **kwargs: _SBDBResponse(payload)
+    )
+
+    orb, m_ng = query.fetch_orb(
+        output=tmp_path / "orb.parq",
+        fields=["pdes", "e"],
+        drop_unreliable=False,
+        drop_impacted=False,
+    )
+
+    assert list(orb["desig"]) == ["1", "2"]
+    assert not m_ng.any()
 
 
 class TestHorizonsVectorQuery:
@@ -319,6 +509,74 @@ class TestHorizonsVectorQuery:
         assert 0.98 < r < 1.02, f"Earth-Sun distance {r:.4f} AU unexpected"
 
 
+def test_horizons_vector_pairs_epochs_with_states(monkeypatch):
+    from astroquery import jplhorizons
+
+    from skyloc import jplhorizons as adapter
+
+    def unexpected_lookup(*args):
+        pytest.fail("Remote vector requests should not inspect Kete kernels.")
+
+    class Horizons:
+        def __init__(self, *, epochs, id, location, id_type):
+            self.epochs = [2461041.5, 2461042.5] if isinstance(epochs, dict) else epochs
+
+        def vectors(self, **kwargs):
+            jd = np.sort(self.epochs)
+            t = Table({"datetime_jd": jd, "targetname": ["199 Byblis"] * len(jd)})
+            for col in ("x", "y", "z"):
+                t[col] = (jd - 2461040) * u.au
+                t["v" + col] = np.zeros(len(jd)) * u.au / u.day
+            return t
+
+    monkeypatch.setattr(adapter, "is_spk_loaded", unexpected_lookup)
+    monkeypatch.setattr(jplhorizons, "Horizons", Horizons)
+    jds = [2461042.5, 2461041.5, 2461041.5, 2461043.5]
+    t = adapter.horizons_vector(
+        jds, "199", id_type="smallbody", try_spice=True, depochs=3
+    )
+    np.testing.assert_array_equal(t["datetime_jd"], jds)
+    np.testing.assert_array_equal(t["tdb_in"], jds)
+    np.testing.assert_array_equal(t["x"], np.asarray(jds) - 2461040)
+    assert len(adapter.horizons_vector(jds[0], "199")) == 1
+    t = adapter.horizons_vector(
+        {"start": "2026-01-01", "stop": "2026-01-02", "step": "1d"}, "199"
+    )
+    states = adapter.horizonsvec2ketestate(t)
+    np.testing.assert_array_equal([s.jd for s in states], t["datetime_jd"])
+
+
+def test_horizons_vector_spice_shortcut_only_for_body_centers(monkeypatch):
+    """try_spice uses Kete for "@399", and Horizons for the bare site code "399"."""
+    from astroquery import jplhorizons
+
+    from skyloc import jplhorizons as adapter
+
+    locations = []
+
+    class Horizons:
+        def __init__(self, *, epochs, id, location, id_type):
+            self.epochs = epochs
+            locations.append(location)
+
+        def vectors(self, **kwargs):
+            t = Table({"datetime_jd": self.epochs})
+            for col in ("x", "y", "z"):
+                t[col] = np.ones(len(self.epochs)) * u.au
+                t["v" + col] = np.zeros(len(self.epochs)) * u.au / u.day
+            return t
+
+    monkeypatch.setattr(jplhorizons, "Horizons", Horizons)
+    jd = 2461000.5
+    local = adapter.horizons_vector(jd, "301", location="@399", try_spice=True)
+    assert locations == []
+    moon = kete.spice.get_state("moon", jd, "earth", kete.Frames.Ecliptic)
+    np.testing.assert_allclose(local["x"].value[0], moon.pos[0])
+
+    adapter.horizons_vector(jd, "301", location="399", try_spice=True)
+    assert locations == ["399"]
+
+
 class TestHorizonsVectorSubpoints:
     """Offline tests for opt-in Horizons spin geometry."""
 
@@ -368,6 +626,7 @@ class TestHorizonsVectorSubpoints:
                 table["vy"] = np.zeros(2) * u.au / u.day
                 table["vz"] = np.zeros(2) * u.au / u.day
                 table["range"] = np.linalg.norm(positions, axis=1) * u.au
+                table["lighttime"] = np.array([0.01, 0.02]) * u.day
                 return table
 
         monkeypatch.setattr(horizons_module, "Horizons", FakeHorizons)
@@ -404,9 +663,15 @@ class TestHorizonsVectorSubpoints:
         np.testing.assert_allclose(result["subobs_lat"], [0.0, 0.0], atol=1e-12)
 
         assert [call["location"] for call in epochs_seen] == ["@500", "@10"]
+        target_call, sun_call = epochs_seen
+        np.testing.assert_array_equal(target_call["epochs"], epochs)
+        assert target_call["aberrations"] == "astrometric"
+        # The Sun vector is geometric, at the target epoch.
+        np.testing.assert_allclose(
+            sun_call["epochs"], np.subtract(epochs, [0.01, 0.02])
+        )
+        assert sun_call["aberrations"] == "geometric"
         for call in epochs_seen:
-            np.testing.assert_array_equal(call["epochs"], epochs)
-            assert call["aberrations"] == "astrometric"
             assert call["refplane"] == refplane
 
         expected = calc_subpoints(
@@ -444,6 +709,33 @@ class TestHorizonsVectorSubpoints:
             object_to_observer=np.array([[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]]),
             body=spin,
             times=epochs,
+            frame="ecliptic",
+        )
+        for column in ("subsol_lon", "subobs_lon", "subsol_lat", "subobs_lat"):
+            np.testing.assert_allclose(result[column], expected[column])
+
+    def test_iau_spin_uses_target_epoch_with_light_time(self, monkeypatch):
+        from skyloc.geometry import IAUSpin, Pole, calc_subpoints
+        from skyloc.jplhorizons import horizons_vector
+
+        self._install_fake_horizons(monkeypatch)
+        epochs = np.array([2460000.5, 2460001.5])
+        spin = IAUSpin(pole=Pole(lon=0.0, lat=90.0), w0=0.0, wdot=90.0, t0=2460000.5)
+
+        result = horizons_vector(
+            epochs=epochs,
+            obsid="target",
+            location="@500",
+            aberrations="astrometric",
+            refplane="ecliptic",
+            spin=spin,
+        )
+
+        expected = calc_subpoints(
+            object_to_sun=np.array([[-2.0, 0.0, 0.0], [0.0, -2.0, 0.0]]),
+            object_to_observer=np.array([[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]]),
+            body=spin,
+            times=epochs - [0.01, 0.02],
             frame="ecliptic",
         )
         for column in ("subsol_lon", "subobs_lon", "subsol_lat", "subobs_lat"):
@@ -525,35 +817,66 @@ class TestHorizonsVectorSubpoints:
 @pytest.mark.network
 @pytest.mark.slow
 @pytest.mark.parametrize("target_key", TARGET_KEYS)
-def test_horizons_vector_matches_hardcoded_geometric_reference(target_key):
-    """Live Horizons geometric vectors match fixed Horizons vector references."""
+def test_live_horizons_vectors_match_skyloc(target_key, live_sbdb_orbits):
+    """Live Horizons geometric vectors match live-propagated Skyloc / SPICE states."""
     from skyloc.jplhorizons import horizons_vector
 
     context = HORIZONS_EPHEM_CONTEXT[target_key]
     tdb_jds = [_to_tdb_jd(utc_iso) for utc_iso in REFERENCE_TIMES_UTC]
-    vec, pos, vel = horizons_vector(
-        epochs=tdb_jds,
-        obsid=context["command"],
-        location="@10",
-        aberrations="geometric",
-        refplane="ecliptic",
-        return_arr=True,
-    )
+    try:
+        with astroquery.cache_conf.set_temp("cache_timeout", 0):
+            vec, pos, vel = horizons_vector(
+                epochs=tdb_jds,
+                obsid=context["command"],
+                location="@10",
+                aberrations="geometric",
+                refplane="ecliptic",
+                return_arr=True,
+            )
+    except requests.exceptions.RequestException as exc:
+        pytest.skip(f"Horizons network query unavailable: {exc}")
 
     assert len(vec) == len(REFERENCE_TIMES_UTC)
 
-    for idx, utc_iso in enumerate(REFERENCE_TIMES_UTC):
-        ref = reference_state(utc_iso, target_key)
+    is_planet = target_key in ("earth", "saturn_barycenter")
+    is_vesta = target_key == "4"
+
+    for idx, (utc_iso, jd_tdb) in enumerate(zip(REFERENCE_TIMES_UTC, tdb_jds)):
+        if is_planet:
+            target_name = "earth" if target_key == "earth" else "saturn barycenter"
+            state = kete.spice.get_state(
+                target_name, jd_tdb, center=10, frame=kete.Frames.Ecliptic
+            )
+            calc_pos = np.array(state.pos, dtype=float)
+            calc_vel = np.array(state.vel, dtype=float)
+        elif is_vesta:
+            state = kete.spice.get_state(
+                "vesta", jd_tdb, center=10, frame=kete.Frames.Ecliptic
+            )
+            calc_pos = np.array(state.pos, dtype=float)
+            calc_vel = np.array(state.vel, dtype=float)
+        else:
+            target_orb = live_sbdb_orbits.loc[
+                live_sbdb_orbits["desig"] == target_key
+            ].copy()
+            obs = _sun_observer(jd_tdb)
+            fov = _wide_fov(obs)
+            loc = SSOLocator([fov], target_orb, non_gravs=True)
+            loc.propagate_n_body(jd0=jd_tdb, include_asteroids=True)
+            state = loc.states_propagated_jd0[0]
+            calc_pos = np.array(state.pos, dtype=float)
+            calc_vel = np.array(state.vel, dtype=float)
+
         np.testing.assert_allclose(
             pos[idx],
-            ref["pos"],
-            atol=QUERY_DIST_ATOL_AU,
+            calc_pos,
+            atol=DIST_ATOL_AU,
             rtol=1e-10,
             err_msg=f"{utc_iso} {target_key} position",
         )
         np.testing.assert_allclose(
             vel[idx],
-            ref["vel"],
+            calc_vel,
             atol=QUERY_VEL_ATOL_AU_PER_DAY,
             rtol=1e-10,
             err_msg=f"{utc_iso} {target_key} velocity",
@@ -738,14 +1061,20 @@ class TestHorizonsQuick:
 
 def _query_horizons_ephem_or_skip(target_key):
     context = HORIZONS_EPHEM_CONTEXT[target_key]
-    utc_jds = [Time(t, scale="utc", format="isot").jd for t in REFERENCE_TIMES_UTC]
+    utc_jds = Time(REFERENCE_TIMES_UTC, scale="utc", format="isot").jd
+    # Differentiate astrometric coordinates. Horizons' reported rates use
+    # apparent coordinates in a different frame.
+    rate_offsets = np.array([-1.0, 0.0, 1.0]) / 1440.0
+    query_epochs = (utc_jds[:, None] + rate_offsets).ravel()
     try:
-        _, eph = horizons_quick(
-            context["command"],
-            utc_jds,
-            location=context["location"],
-            auto_choose_recordnum=True,
-        )
+        with astroquery.cache_conf.set_temp("cache_timeout", 0):
+            _, eph = horizons_quick(
+                context["command"],
+                query_epochs,
+                location=context["location"],
+                quantities="1,19,20",
+                auto_choose_recordnum=True,
+            )
     except requests.exceptions.RequestException as exc:
         pytest.skip(f"Horizons network query unavailable: {exc}")
     return eph
@@ -754,29 +1083,68 @@ def _query_horizons_ephem_or_skip(target_key):
 @pytest.mark.network
 @pytest.mark.slow
 @pytest.mark.parametrize("target_key", TARGET_KEYS)
-def test_horizons_ephem_matches_hardcoded_reference(target_key):
-    """Live Horizons ephemerides match fixed Horizons ephemerides references."""
+def test_live_horizons_ephemeris_matches_skyloc(target_key, live_sbdb_orbits):
+    """Live Horizons ephemerides match live-propagated Skyloc / SPICE ephemerides."""
     eph = _query_horizons_ephem_or_skip(target_key)
-    assert len(eph) == len(REFERENCE_TIMES_UTC)
+    assert len(eph) == 3 * len(REFERENCE_TIMES_UTC)
+    context = HORIZONS_EPHEM_CONTEXT[target_key]
+    cmd = context["command"]
+    is_planet = target_key in ("earth", "saturn_barycenter")
 
-    for utc_iso, (_, row) in zip(REFERENCE_TIMES_UTC, eph.iterrows()):
-        ref = reference_horizons_ephemeris(target_key, utc_iso)
+    if is_planet:
+        target_orb = live_sbdb_orbits.iloc[:0].copy()
+    else:
+        target_orb = live_sbdb_orbits.loc[
+            live_sbdb_orbits["desig"] == target_key
+        ].copy()
 
-        for col, expected in ref.items():
-            got = row[col]
-            msg = f"{utc_iso} {target_key} {col}: got {got}, expected {expected}"
+    tdb_jds = [_to_tdb_jd(t) for t in REFERENCE_TIMES_UTC]
 
-            if col in HORIZONS_ANGLE_COLS:
-                assert _angle_delta_deg(got, expected) <= QUERY_ANGLE_ATOL_DEG, msg
-            elif col in HORIZONS_DISTANCE_COLS:
-                assert np.isclose(got, expected, atol=QUERY_DIST_ATOL_AU, rtol=1e-10), (
-                    msg
-                )
-            elif col in HORIZONS_RATE_COLS:
-                assert abs(got - expected) <= QUERY_SKYMOT_ATOL_DEG, msg
-            elif col in HORIZONS_PA_COLS:
-                assert _angle_delta_deg(got, expected) <= QUERY_ANGLE_ATOL_DEG, msg
-            elif col in HORIZONS_MAG_COLS:
-                assert np.isclose(got, expected, atol=QUERY_MAG_ATOL), msg
-            else:
-                raise AssertionError(f"Unhandled Horizons comparison column: {col}")
+    for idx, (utc_iso, jd_tdb) in enumerate(zip(REFERENCE_TIMES_UTC, tdb_jds)):
+        obs = (
+            _sun_observer(jd_tdb)
+            if target_key == "earth"
+            else kete.spice.get_state("Earth", jd_tdb)
+        )
+        fov = _wide_fov(obs)
+
+        loc = SSOLocator([fov], target_orb, non_gravs=True)
+        loc.propagate_n_body(jd0=jd_tdb, include_asteroids=True)
+
+        spice_targets = [cmd] if is_planet else None
+        loc.fov_state_check(
+            include_asteroids=True,
+            spice_targets=spice_targets,
+        )
+        loc.calc_ephems(compact=False, lunar_elong=False)
+        assert loc.eph is not None and len(loc.eph) == 1
+        calc_row = loc.eph.iloc[0]
+        before, h_row, after = (eph.iloc[3 * idx + offset] for offset in range(3))
+        minutes = (after["jd_utc"] - before["jd_utc"]) * 1440.0
+        delta_ra = (after["ra"] - before["ra"] + 180.0) % 360.0 - 180.0
+        east_rate = delta_ra * 3600.0 / minutes * np.cos(np.deg2rad(h_row["dec"]))
+        north_rate = (after["dec"] - before["dec"]) * 3600.0 / minutes
+
+        msg_prefix = f"{utc_iso} {target_key}"
+        assert _angle_delta_deg(calc_row["ra"], h_row["ra"]) <= ANGLE_ATOL_DEG, (
+            f"{msg_prefix} ra delta exceeds tolerance"
+        )
+        assert abs(calc_row["dec"] - h_row["dec"]) <= ANGLE_ATOL_DEG, (
+            f"{msg_prefix} dec delta exceeds tolerance"
+        )
+
+        assert abs(calc_row["r_hel"] - h_row["r_hel"]) <= DIST_ATOL_AU, (
+            f"{msg_prefix} r_hel delta exceeds tolerance"
+        )
+        assert abs(calc_row["r_obs"] - h_row["r_obs"]) <= DIST_ATOL_AU, (
+            f"{msg_prefix} r_obs delta exceeds tolerance"
+        )
+
+        for col, expected in (
+            ("racosdec_rate", east_rate),
+            ("dec_rate", north_rate),
+            ("sky_motion", np.hypot(east_rate, north_rate)),
+        ):
+            assert abs(calc_row[col] - expected) <= SKYMOT_ATOL_DEG, (
+                f"{msg_prefix} {col}: got {calc_row[col]}, expected {expected}"
+            )

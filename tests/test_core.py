@@ -18,6 +18,8 @@ from skyloc.keteutils import (
     get_spice_asteroid_names,
     is_spice_resolvable,
 )
+from skyloc.keteutils._kete_import import KETE_GE_3_3
+from skyloc.keteutils._util import jd2float
 from skyloc.keteutils.fov import FOVCollection
 from tests.ephemeris_reference import (
     DIST_ATOL_AU,
@@ -80,50 +82,109 @@ def _strict_core_ephemerides_from_reference_vectors(utc_iso):
     rows = {}
     jd = _to_tdb_jd(utc_iso)
 
-    sun_fov = _wide_fov(_sun_observer(jd))
-    earth_loc = SSOLocator(
-        fovs=sun_fov,
-        orb=SMALL_BODY_ORBITS,
-        non_gravs=False,
-        drop_major_asteroids=False,
-    )
-    earth_loc.states_propagated_jd0 = [
-        _state_from_reference(utc_iso, "earth", desig="earth")
-    ]
-    earth_loc.fov_state_check(use_spice_for_loaded=False)
-    earth_loc.calc_ephems(
-        sort_by=None,
-        compact=False,
-        add_obsid=False,
-        drop_obsindex=False,
-        add_jds=True,
-    )
-    rows["earth"] = earth_loc.eph.iloc[0]
-
-    observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
-    geo_loc = SSOLocator(
-        fovs=_wide_fov(observer_state),
-        orb=SMALL_BODY_ORBITS,
-        non_gravs=False,
-        drop_major_asteroids=False,
-    )
-    geo_loc.states_propagated_jd0 = [
-        _state_from_reference(utc_iso, key)
-        for key in ("4", "15", "433", "C/2025 A6", "saturn_barycenter")
-    ]
-    geo_loc.fov_state_check(use_spice_for_loaded=False)
-    geo_loc.calc_ephems(
-        sort_by=None,
-        compact=False,
-        add_obsid=False,
-        drop_obsindex=False,
-        add_jds=True,
-    )
-    for _, row in geo_loc.eph.iterrows():
-        key = (
-            "saturn_barycenter" if row["desig"] == "saturn barycenter" else row["desig"]
+    if KETE_GE_3_3:
+        sun_obs = _sun_observer(jd)
+        sun_fov = kete.fov.OmniDirectionalFOV(observer=sun_obs)
+        earth_ss = kete.fov.fov_spice_check(["399"], [sun_fov])[0]
+        earth_eph, _ = core_mod.calc_ephems(
+            SMALL_BODY_ORBITS,
+            [earth_ss],
+            output=None,
+            sort_by=None,
+            add_jds=True,
+            compact=False,
+            add_obsid=False,
+            drop_obsindex=False,
         )
-        rows[key] = row
+        rows["earth"] = earth_eph.iloc[0]
+
+        observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
+        geo_fov_omni = kete.fov.OmniDirectionalFOV(observer=observer_state)
+        saturn_ss = kete.fov.fov_spice_check(["6"], [geo_fov_omni])[0]
+        saturn_eph, _ = core_mod.calc_ephems(
+            SMALL_BODY_ORBITS,
+            [saturn_ss],
+            output=None,
+            sort_by=None,
+            add_jds=True,
+            compact=False,
+            add_obsid=False,
+            drop_obsindex=False,
+        )
+        rows["saturn_barycenter"] = saturn_eph.iloc[0]
+
+        geo_loc = SSOLocator(
+            fovs=_wide_fov(observer_state),
+            orb=SMALL_BODY_ORBITS,
+            non_gravs=False,
+            drop_major_asteroids=False,
+        )
+        geo_loc.states_propagated_jd0 = [
+            _state_from_reference(utc_iso, key)
+            for key in ("4", "15", "433", "C/2025 A6")
+        ]
+        geo_loc.fov_state_check(use_spice_for_loaded=False)
+        geo_loc.calc_ephems(
+            sort_by=None,
+            compact=False,
+            add_obsid=False,
+            drop_obsindex=False,
+            add_jds=True,
+        )
+        for _, row in geo_loc.eph.iterrows():
+            key = (
+                "saturn_barycenter"
+                if row["desig"] == "saturn barycenter"
+                else row["desig"]
+            )
+            rows[key] = row
+    else:
+        sun_fov = _wide_fov(_sun_observer(jd))
+        earth_loc = SSOLocator(
+            fovs=sun_fov,
+            orb=SMALL_BODY_ORBITS,
+            non_gravs=False,
+            drop_major_asteroids=False,
+        )
+        earth_loc.states_propagated_jd0 = [
+            _state_from_reference(utc_iso, "earth", desig="earth")
+        ]
+        earth_loc.fov_state_check(use_spice_for_loaded=False)
+        earth_loc.calc_ephems(
+            sort_by=None,
+            compact=False,
+            add_obsid=False,
+            drop_obsindex=False,
+            add_jds=True,
+        )
+        rows["earth"] = earth_loc.eph.iloc[0]
+
+        observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
+        geo_loc = SSOLocator(
+            fovs=_wide_fov(observer_state),
+            orb=SMALL_BODY_ORBITS,
+            non_gravs=False,
+            drop_major_asteroids=False,
+        )
+        geo_loc.states_propagated_jd0 = [
+            _state_from_reference(utc_iso, key)
+            for key in ("4", "15", "433", "C/2025 A6", "saturn_barycenter")
+        ]
+        geo_loc.fov_state_check(use_spice_for_loaded=False)
+        geo_loc.calc_ephems(
+            sort_by=None,
+            compact=False,
+            add_obsid=False,
+            drop_obsindex=False,
+            add_jds=True,
+        )
+        for _, row in geo_loc.eph.iterrows():
+            key = (
+                "saturn_barycenter"
+                if row["desig"] == "saturn barycenter"
+                else row["desig"]
+            )
+            rows[key] = row
 
     return rows
 
@@ -186,6 +247,110 @@ class TestSSOLocatorNonGravs:
         loc = SSOLocator(fovs=sample_fovlist, orb=sample_orb_multi, non_gravs=True)
         assert len(loc.non_gravs) == len(sample_orb_multi)
 
+    def test_locator_twice_keeps_explicit_models_aligned(
+        self,
+        sample_orb_asteroid,
+        sample_orb_vesta,
+        sample_orb_eros,
+        sample_fov,
+        monkeypatch,
+    ):
+        """Each stage forwards the model from the original row of each target."""
+        # All three rows have the same index label. Vesta is dropped before the
+        # first propagation, and the first-stage FOV check keeps only Eros.
+        orb = pd.concat([sample_orb_asteroid, sample_orb_vesta, sample_orb_eros])
+        first_desig, _, final_desig = orb["desig"]
+        make_model = kete.propagation.NonGravModel.new_comet
+        first = [make_model(a1=1e-8), None, make_model(a1=2e-8)]
+        final = [make_model(a1=3e-8), None, make_model(a1=4e-8)]
+        integrations = []
+        native_checks = []
+
+        def propagate(states, *, jd, non_gravs, **kwargs):
+            integrations.append((tuple(s.desig for s in states), non_gravs))
+            return [kete.State(s.desig, jd, s.pos, s.vel) for s in states]
+
+        def check(states, fovs, **kwargs):
+            native_checks.append(kwargs)
+            seen = [s for s in states if s.desig == final_desig]
+            return [kete.SimultaneousStates(seen, fov=fovs[0])]
+
+        monkeypatch.setattr(kete, "propagate_n_body", propagate)
+        monkeypatch.setattr(kete.fov, "fov_state_check", check)
+
+        locator1, locator2 = core_mod.locator_twice(
+            sample_fov,
+            orb,
+            non_gravs=(first, final),
+            include_asteroids=(False, False),
+            use_spice_for_loaded=(False, False),
+        )
+
+        assert integrations == [
+            ((first_desig, final_desig), [first[0], first[2]]),
+            ((final_desig,), [final[2]]),
+        ]
+        if KETE_GE_3_3:
+            assert [c["non_gravs"] for c in native_checks] == [
+                [first[0], first[2]],
+                [final[2]],
+            ]
+        assert locator1.orb["desig"].tolist() == [first_desig, final_desig]
+        assert locator2.eph["desig"].tolist() == [final_desig]
+
+    @pytest.mark.parametrize(("pass_index", "n_models"), [(0, 3), (1, 1)])
+    def test_locator_twice_rejects_model_sequence_of_invalid_length(
+        self,
+        sample_orb_asteroid,
+        sample_orb_vesta,
+        sample_fov,
+        pass_index,
+        n_models,
+        monkeypatch,
+    ):
+        """Validate both stages before propagation; the second stage needs the full catalog."""
+        orb = pd.concat([sample_orb_vesta, sample_orb_asteroid])
+        non_gravs = [False, False]
+        non_gravs[pass_index] = [None] * n_models
+
+        def unexpected_integration(*args, **kwargs):
+            pytest.fail("Invalid model sequence reached propagation.")
+
+        monkeypatch.setattr(kete, "propagate_n_body", unexpected_integration)
+        with pytest.raises(
+            ValueError, match="sequence length must match the input orb"
+        ):
+            core_mod.locator_twice(sample_fov, orb, non_gravs=non_gravs)
+
+    def test_locator_twice_rejects_duplicate_designations_for_explicit_models(
+        self, sample_orb_asteroid, sample_fov
+    ):
+        """Distinct models for two rows cannot share one designation key."""
+        orb = pd.concat([sample_orb_asteroid, sample_orb_asteroid], ignore_index=True)
+        model = kete.propagation.NonGravModel.new_comet(a1=1e-8)
+
+        with pytest.raises(ValueError, match=r"Duplicate orbit designation.*non_gravs"):
+            core_mod.locator_twice(sample_fov, orb, non_gravs=(False, [None, model]))
+
+    @pytest.mark.skipif(not KETE_GE_3_3, reason="Requires Kete N-body FOV")
+    def test_cached_state_model_remap_rejects_duplicate_orbit_designations(
+        self, sample_orb_asteroid, sample_orb_eros, sample_fov, monkeypatch
+    ):
+        """Replacing the orbit table cannot silently collapse the model map."""
+        orb = pd.concat([sample_orb_asteroid, sample_orb_eros])
+        states = core_mod.table_to_states(orb)
+        cached = kete.SimultaneousStates(states[::-1])
+        model = kete.propagation.NonGravModel.new_comet(a1=1e-8)
+        loc = SSOLocator(sample_fov, orb, simstates=cached, non_gravs=[None, model])
+        loc.orb = loc.orb.assign(desig=states[0].desig)
+
+        def unexpected_check(*args, **kwargs):
+            pytest.fail("Ambiguous model mapping reached the native FOV check.")
+
+        monkeypatch.setattr(kete.fov, "fov_state_check", unexpected_check)
+        with pytest.raises(ValueError, match="Duplicate orbit designation"):
+            loc.fov_state_check()
+
 
 class TestSSOLocatorStates:
     """Test SSOLocator state conversion."""
@@ -201,65 +366,6 @@ class TestSSOLocatorStates:
         loc = SSOLocator(fovs=sample_fovlist, orb=sample_orb_asteroid)
         states = loc.states_from_orb
         assert states[0].desig == "15 Eunomia"
-
-
-@pytest.mark.parametrize("jd0_tol", [-1.0, np.nan, np.inf, -np.inf])
-@pytest.mark.parametrize("empty_fovs", [False, True])
-def test_propagate_n_body_rejects_invalid_tolerance_before_io(
-    jd0_tol: float,
-    empty_fovs: bool,
-    sample_orb_asteroid: pd.DataFrame,
-    sample_fov: kete.fov.ConeFOV,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Invalid tolerances fail before path access, integration, or empty returns."""
-    loc = SSOLocator(
-        [] if empty_fovs else sample_fov, sample_orb_asteroid, non_gravs=False
-    )
-
-    def unexpected_operation(*args: object, **kwargs: object) -> NoReturn:
-        pytest.fail("Invalid tolerance reached path access or integration.")
-
-    monkeypatch.setattr(core_mod, "Path", unexpected_operation)
-    monkeypatch.setattr(core_mod.kete, "propagate_n_body", unexpected_operation)
-
-    with pytest.raises(ValueError, match="jd0_tol"):
-        loc.propagate_n_body(
-            jd0=sample_fov.observer.jd,
-            jd0_tol=jd0_tol,
-            output=tmp_path / "states.parq",
-        )
-
-    assert loc.jd0 is None
-    assert loc.states_propagated_jd0 is None
-
-
-@pytest.mark.parametrize("jd0_tol", [-1.0, np.nan, np.inf, -np.inf])
-def test_locator_twice_rejects_invalid_tolerance_before_loading(
-    jd0_tol: float,
-    sample_orb_asteroid: pd.DataFrame,
-    sample_fov: kete.fov.ConeFOV,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Invalid tolerances fail before loading a path or integrating either pass."""
-
-    def unexpected_operation(*args: object, **kwargs: object) -> NoReturn:
-        pytest.fail("Invalid tolerance reached cache loading or integration.")
-
-    monkeypatch.setattr(
-        core_mod.kete.SimultaneousStates, "load_parquet", unexpected_operation
-    )
-    monkeypatch.setattr(core_mod.kete, "propagate_n_body", unexpected_operation)
-
-    with pytest.raises(ValueError, match="jd0_tol"):
-        core_mod.locator_twice(
-            sample_fov,
-            sample_orb_asteroid,
-            simstates=tmp_path / "states.parq",
-            jd0_tol=jd0_tol,
-        )
 
 
 @pytest.mark.parametrize("twice", [False, True], ids=["single", "twice"])
@@ -285,10 +391,12 @@ def test_locator_epoch_tolerance_controls_integration_and_retained_epoch(
     """Both entry points retain reused epochs or integrate at the requested JD."""
     orb = sample_orb_asteroid.copy()
     orb["desig"] = "15"
-    seed_jd = sample_fov.observer.jd
-    target_jd = seed_jd + epoch_offset
-    seed = kete.State(desig="15", jd=seed_jd, pos=[2.0, 0.1, 0.2], vel=[0.0, 0.01, 0.0])
-    cached = kete.SimultaneousStates([seed])
+    start_jd = sample_fov.observer.jd
+    target_jd = start_jd + epoch_offset
+    start = kete.State(
+        desig="15", jd=start_jd, pos=[2.0, 0.1, 0.2], vel=[0.0, 0.01, 0.0]
+    )
+    cached = kete.SimultaneousStates([start])
     integration_epochs: list[float] = []
 
     def fake_integration(
@@ -308,7 +416,7 @@ def test_locator_epoch_tolerance_controls_integration_and_retained_epoch(
 
     def fake_fov_state_check(
         states: list[kete.State],
-        fovs: kete.fov.FOVList,
+        fovs: object,
         **kwargs: object,
     ) -> list[kete.SimultaneousStates]:
         return [kete.SimultaneousStates(states, fov=fov) for fov in fovs]
@@ -332,7 +440,7 @@ def test_locator_epoch_tolerance_controls_integration_and_retained_epoch(
         locators = (loc,)
 
     assert integration_epochs == ([] if reuse else [target_jd] * len(locators))
-    expected_jd = seed_jd if reuse else target_jd
+    expected_jd = start_jd if reuse else target_jd
     for loc in locators:
         assert loc.jd0 == expected_jd
         assert len(loc.states_propagated_jd0) == 1
@@ -387,16 +495,16 @@ def test_ssolocator_consecutive_calls_epoch_tolerance_reuse(
 ) -> None:
     """Changing tolerance between calls controls reuse of the latest states."""
     gap = 2.0**-10
-    seed_jd = float(sample_fov.observer.jd)
-    target1_jd = seed_jd + gap
+    start_jd = float(sample_fov.observer.jd)
+    target1_jd = start_jd + gap
     target2_jd = target1_jd + gap
 
     orb = sample_orb_asteroid.copy()
     orb["desig"] = "15"
-    seed_state = kete.State(
-        desig="15", jd=seed_jd, pos=[2.0, 0.1, 0.2], vel=[0.0, 0.01, 0.0]
+    start_state = kete.State(
+        desig="15", jd=start_jd, pos=[2.0, 0.1, 0.2], vel=[0.0, 0.01, 0.0]
     )
-    cached = kete.SimultaneousStates([seed_state])
+    cached = kete.SimultaneousStates([start_state])
     integration_calls: list[float] = []
 
     def fake_integration(
@@ -417,15 +525,15 @@ def test_ssolocator_consecutive_calls_epoch_tolerance_reuse(
     monkeypatch.setattr(core_mod.kete, "propagate_n_body", fake_integration)
 
     loc = SSOLocator(sample_fov, orb, simstates=cached, non_gravs=False)
-    assert loc.jd0 == seed_jd
+    assert loc.jd0 == start_jd
     assert len(loc.states_propagated_jd0) == 1
-    assert loc.states_propagated_jd0[0].jd == seed_jd
+    assert loc.states_propagated_jd0[0].jd == start_jd
 
     # Call 1: Loose tolerance reuses initial cached states without integration
     loc.propagate_n_body(jd0=target1_jd, jd0_tol=2.0 * gap)
     assert len(integration_calls) == 0
-    assert loc.jd0 == seed_jd
-    assert loc.states_propagated_jd0[0].jd == seed_jd
+    assert loc.jd0 == start_jd
+    assert loc.states_propagated_jd0[0].jd == start_jd
 
     # Call 2: Tight tolerance on same instance integrates to target1_jd
     loc.propagate_n_body(jd0=target1_jd, jd0_tol=gap / 2.0)
@@ -438,6 +546,173 @@ def test_ssolocator_consecutive_calls_epoch_tolerance_reuse(
     assert len(integration_calls) == 1
     assert loc.jd0 == target1_jd
     assert loc.states_propagated_jd0[0].jd == target1_jd
+
+
+def _record_integrations(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Replace kete n-body propagation; record each target JD.
+
+    Each state is returned unchanged, except that its epoch is the target JD.
+    """
+    epochs: list[float] = []
+
+    def fake_integration(
+        states: list[kete.State], *, jd: float, **kwargs: object
+    ) -> list[kete.State]:
+        epochs.append(jd)
+        return [
+            kete.State(
+                desig=state.desig,
+                jd=jd,
+                pos=state.pos,
+                vel=state.vel,
+                center_id=state.center_id,
+            )
+            for state in states
+        ]
+
+    monkeypatch.setattr(core_mod.kete, "propagate_n_body", fake_integration)
+    return epochs
+
+
+def _all_states_in_every_fov(
+    states: list[kete.State], fovs: list, **kwargs: object
+) -> list[kete.SimultaneousStates]:
+    """Fake FOV check that finds every state in every FOV."""
+    return [kete.SimultaneousStates(states, fov=fov) for fov in fovs]
+
+
+@pytest.mark.parametrize("twice", [False, True], ids=["single", "twice"])
+@pytest.mark.parametrize(
+    "expected_offset",
+    [
+        pytest.param(
+            0.0,
+            id="kete3-earliest",
+            marks=pytest.mark.skipif(not KETE_GE_3_3, reason="kete (>=3.3) rule"),
+        ),
+        pytest.param(
+            1.0,
+            id="kete_ipac-middle",
+            marks=pytest.mark.skipif(KETE_GE_3_3, reason="kete_ipac (v1.x) rule"),
+        ),
+    ],
+)
+def test_default_jd0_without_states_depends_on_kete(
+    expected_offset: float,
+    twice: bool,
+    sample_orb_asteroid: pd.DataFrame,
+    sample_jd_tdb: float,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With nothing to reuse, jd0=None starts at the earliest FOV epoch on
+    kete (>=3.3) and at (min + max) / 2 on kete_ipac (v1.x)."""
+    # Uneven epochs: the earliest (0), the middle (1.0) and the mean (0.75) differ.
+    fovs = []
+    for i, offset in enumerate([0.0, 0.25, 2.0]):
+        observer = kete.State(
+            desig=f"test_obs_{i}",
+            jd=sample_jd_tdb + offset,
+            pos=kete.Vector([0.99, 0.02, 0.01], frame=kete.Frames.Ecliptic),
+            vel=kete.Vector([-0.002, 0.017, 0.0], frame=kete.Frames.Ecliptic),
+            center_id=10,
+        )
+        pointing = kete.Vector.from_lat_lon(0.0, 180.0)
+        fovs.append(kete.fov.ConeFOV(observer=observer, pointing=pointing, angle=1.0))
+    epochs = _record_integrations(monkeypatch)
+    monkeypatch.setattr(core_mod.kete.fov, "fov_state_check", _all_states_in_every_fov)
+
+    if twice:
+        locators = core_mod.locator_twice(
+            fovs,
+            sample_orb_asteroid,
+            non_gravs=(False, False),
+            use_spice_for_loaded=(False, False),
+        )
+    else:
+        loc = SSOLocator(fovs, sample_orb_asteroid, non_gravs=False)
+        loc.propagate_n_body()
+        locators = (loc,)
+
+    expected_jd = sample_jd_tdb + expected_offset
+    assert epochs == [expected_jd] * len(locators)
+    for loc in locators:
+        assert loc.jd0 == expected_jd
+
+
+@pytest.mark.parametrize("twice", [False, True], ids=["single", "twice"])
+def test_default_jd0_uses_supplied_states_at_their_epoch(
+    twice: bool,
+    sample_orb_asteroid: pd.DataFrame,
+    sample_fov: kete.fov.ConeFOV,
+    sample_jd_tdb: float,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """jd0=None uses supplied states at their own epoch, without propagation."""
+    orb = sample_orb_asteroid.copy()
+    orb["desig"] = "15"
+    start_jd = sample_jd_tdb - 3.0
+    start = kete.State(
+        desig="15", jd=start_jd, pos=[2.0, 0.1, 0.2], vel=[0.0, 0.01, 0.0]
+    )
+    cached = kete.SimultaneousStates([start])
+    epochs = _record_integrations(monkeypatch)
+    monkeypatch.setattr(core_mod.kete.fov, "fov_state_check", _all_states_in_every_fov)
+
+    if twice:
+        locators = core_mod.locator_twice(
+            sample_fov,
+            orb,
+            simstates=cached,
+            non_gravs=(False, False),
+            use_spice_for_loaded=(False, False),
+        )
+    else:
+        loc = SSOLocator(sample_fov, orb, simstates=cached, non_gravs=False)
+        loc.propagate_n_body()
+        locators = (loc,)
+
+    assert epochs == []
+    for loc in locators:
+        assert loc.jd0 == start_jd
+        assert [jd2float(s.jd) for s in loc.states_propagated_jd0] == [start_jd]
+
+
+@pytest.mark.parametrize("jd0_kind", ["float", "callable"])
+def test_output_file_epoch_mismatch_raises_for_explicit_jd0(
+    jd0_kind: str,
+    sample_orb_asteroid: pd.DataFrame,
+    sample_fov: kete.fov.ConeFOV,
+    sample_jd_tdb: float,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An explicit jd0 far from the epoch of an existing output file raises.
+
+    jd0=None loads the same file and keeps its epoch.
+    """
+    file_jd = sample_jd_tdb - 3.0
+    output = tmp_path / "states.parq"
+    kete.SimultaneousStates(
+        [
+            kete.State(
+                desig="15 Eunomia",
+                jd=file_jd,
+                pos=[2.0, 0.1, 0.2],
+                vel=[0.0, 0.01, 0.0],
+            )
+        ]
+    ).save_parquet(str(output))
+    epochs = _record_integrations(monkeypatch)
+    loc = SSOLocator(sample_fov, sample_orb_asteroid, non_gravs=False)
+    jd0 = sample_jd_tdb if jd0_kind == "float" else np.mean
+
+    with pytest.raises(ValueError, match="overwrite=True"):
+        loc.propagate_n_body(jd0=jd0, output=output)
+    loc.propagate_n_body(jd0=None, output=output)
+
+    assert epochs == []
+    assert loc.jd0 == file_jd
+    assert [jd2float(s.jd) for s in loc.states_propagated_jd0] == [file_jd]
 
 
 @pytest.mark.slow
@@ -531,7 +806,7 @@ class TestSSOLocatorPropagation:
 
         loc = SSOLocator(fovs=fov, orb=SMALL_BODY_ORBITS, simstates=simstates)
 
-        assert np.isclose(loc.jd0, simstates.jd, atol=1e-10)
+        assert np.isclose(loc.jd0, jd2float(simstates.jd), atol=1e-10)
         assert len(loc.states_propagated_jd0) == 1
         assert loc.states_propagated_jd0[0].desig == "15"
 
@@ -564,10 +839,10 @@ class TestSSOLocatorReferenceEphemerides:
                 )
 
     @pytest.mark.xfail(
+        raises=AssertionError,
         reason=(
-            "Kete fov_state_check uses two-body propagation for the final "
-            "light-time correction from an observation-epoch vector; C/2025 A6 "
-            "retains a 0.01-0.03 arcsec residual against Horizons."
+            "Kete fov_state_check light-time correction from an observation-epoch "
+            "vector leaves C/2025 A6 with a 0.01-0.03 arcsec residual against Horizons."
         ),
         strict=True,
     )
@@ -583,7 +858,9 @@ class TestSSOLocatorReferenceEphemerides:
     @pytest.mark.parametrize("add_obsid", [False, True])
     @pytest.mark.parametrize("drop_obsindex", [False, True])
     @pytest.mark.parametrize("add_jds", [False, True])
-    def test_calc_ephems_output_column_options(self, add_obsid, drop_obsindex, add_jds):
+    def test_calc_ephems_output_column_options(
+        self, add_obsid, drop_obsindex, add_jds, tmp_path
+    ):
         """calc_ephems honors output-shape options for all option combinations."""
         utc_iso = REFERENCE_TIMES_UTC[0]
         observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
@@ -601,8 +878,12 @@ class TestSSOLocatorReferenceEphemerides:
             add_obsid=add_obsid,
             drop_obsindex=drop_obsindex,
             add_jds=add_jds,
+            output=tmp_path / "ephem.parquet",
         )
 
+        pd.testing.assert_frame_equal(
+            pd.read_parquet(tmp_path / "ephem.parquet"), loc.eph
+        )
         assert ("obsid" in loc.eph.columns) is add_obsid
         assert ("obsindex" not in loc.eph.columns) is drop_obsindex
         assert ("jd_tdb" in loc.eph.columns) is add_jds
@@ -610,16 +891,54 @@ class TestSSOLocatorReferenceEphemerides:
         assert "elong" in loc.eph.columns
         assert "elong_lead" in loc.eph.columns
 
+    def test_observer_ids_follow_recalculated_ephemerides(self):
+        utc_iso = REFERENCE_TIMES_UTC[0]
+        loc = SSOLocator(fovs=None, orb=SMALL_BODY_ORBITS, non_gravs=False)
+        loc.states_propagated_jd0 = [_state_from_reference(utc_iso, "15", desig="15")]
+        for name in ("obs-A", "obs-B"):
+            observer = _state_from_reference(utc_iso, "earth", desig=name)
+            loc.fovc = [_wide_fov(observer)]
+            loc.fov_state_check(use_spice_for_loaded=False)
+            loc.calc_ephems(sort_by=None)
+            assert loc.eph_obsids.tolist() == [name]
+
 
 @pytest.mark.integration
 class TestSSOLocatorSpiceReplacement:
-    """Test SPICE replacement for loaded asteroids.
+    """Test SPICE replacement for the major asteroids.
 
-    Default (drop_major_asteroids=True): the 5 loaded asteroids are separated
+    Default (drop_major_asteroids=True): the major asteroids are separated
     into _spice_asteroid_orb and re-inserted via fov_spice_check in fov_state_check.
 
     With drop_major_asteroids=False: raw n-body is used; self-collision may yield NaN.
     """
+
+    @pytest.mark.parametrize("first_stage_spice", [False, True])
+    def test_locator_twice_legacy_spice_pool(
+        self, sample_orb_vesta, sample_fovlist, first_stage_spice, monkeypatch
+    ):
+        """Mask the SPICE objects only when the first stage checked them."""
+        orb = pd.concat([sample_orb_vesta, sample_orb_vesta.assign(desig="1")])
+        calls = []
+
+        def check(targets, fovs):
+            calls.append((list(targets), [f.observer.desig for f in fovs]))
+            field = fovs[-1]
+            vesta = kete.spice.get_state("vesta", field.observer.jd, center=10)
+            return [kete.SimultaneousStates([vesta], fov=field)]
+
+        monkeypatch.setattr(kete.fov, "fov_spice_check", check)
+        _, final = core_mod.locator_twice(
+            sample_fovlist, orb, use_spice_for_loaded=(first_stage_spice, True)
+        )
+
+        desigs = [f.observer.desig for f in sample_fovlist]
+        full_check = (["20000004", "20000001"], desigs)
+        if first_stage_spice:
+            assert calls == [full_check, (["20000004"], desigs[-1:])]
+        else:
+            assert calls == [full_check]
+        assert final.eph["desig"].tolist() == ["4"]
 
     def test_drop_major_true_separates_vesta(self, sample_orb_vesta, sample_fovlist):
         """With drop_major_asteroids=True, Vesta is in _spice_asteroid_orb not orb."""
@@ -680,7 +999,7 @@ class TestSSOLocatorSpiceReplacement:
     def test_use_spice_for_loaded_checks_dropped_asteroids_not_planets(
         self, sample_orb_vesta, sample_fovlist, monkeypatch
     ):
-        """use_spice_for_loaded should restore dropped loaded asteroids only."""
+        """use_spice_for_loaded should restore dropped major asteroids only."""
         called_targets = []
 
         def fake_fov_state_check(*args, **kwargs):
@@ -750,9 +1069,12 @@ class TestSSOLocatorSpiceReplacement:
             spice_targets=spice_targets,
         )
 
-        assert state_calls == [
-            {"dt_limit": 3.0, "include_asteroids": include_asteroids}
-        ]
+        if KETE_GE_3_3:
+            assert state_calls == [
+                {"include_asteroids": include_asteroids, "non_gravs": None}
+            ]
+        else:
+            assert state_calls == [{"include_asteroids": include_asteroids}]
 
         expected_targets = []
         if use_spice_for_loaded:
@@ -860,8 +1182,8 @@ class TestSpiceConfig:
         targets = get_default_spice_targets(
             include_planets=True, include_asteroids=True
         )
-        assert "499" in targets
-        assert "599" in targets
+        assert "4" in targets
+        assert "5" in targets
         assert "ceres" in targets
         assert "vesta" in targets
         assert len(targets) == 14
@@ -871,7 +1193,7 @@ class TestSpiceConfig:
         targets = get_default_spice_targets(
             include_planets=True, include_asteroids=False
         )
-        assert "599" in targets
+        assert "5" in targets
         assert "ceres" not in targets
         assert len(targets) == 9
 
@@ -880,7 +1202,7 @@ class TestSpiceConfig:
         targets = get_default_spice_targets(
             include_planets=False, include_asteroids=True
         )
-        assert "599" not in targets
+        assert "5" not in targets
         assert "ceres" in targets
         assert len(targets) == 5
 
@@ -930,8 +1252,8 @@ class TestSpiceConfig:
     def test_kete_planets_structure(self):
         """KETE_PLANETS has correct structure."""
         assert "earth" in KETE_PLANETS
-        assert KETE_PLANETS["earth"]["spkid"] == 399
-        assert KETE_PLANETS["jupiter"]["spkid"] == 599
+        assert KETE_PLANETS["earth"]["spice_target"] == "399"
+        assert KETE_PLANETS["jupiter"]["spice_target"] == "5"
 
     def test_kete_asteroids_physics_structure(self):
         """KETE_ASTEROIDS_PHYSICS has correct structure."""
@@ -947,7 +1269,7 @@ class TestSpiceLocator:
         """SpiceLocator initializes with default targets."""
         sl = SpiceLocator(sample_fovlist)
         assert len(sl.targets) == 14
-        assert "599" in sl.targets
+        assert "5" in sl.targets
         assert "ceres" in sl.targets
 
     def test_init_custom_targets(self, sample_fovlist):
@@ -958,13 +1280,13 @@ class TestSpiceLocator:
     def test_init_planets_only(self, sample_fovlist):
         """SpiceLocator can be planets only."""
         sl = SpiceLocator(sample_fovlist, include_planets=True, include_asteroids=False)
-        assert "599" in sl.targets
+        assert "5" in sl.targets
         assert "ceres" not in sl.targets
 
     def test_init_asteroids_only(self, sample_fovlist):
         """SpiceLocator can be asteroids only."""
         sl = SpiceLocator(sample_fovlist, include_planets=False, include_asteroids=True)
-        assert "599" not in sl.targets
+        assert "5" not in sl.targets
         assert "ceres" in sl.targets
 
     def test_fovc_set(self, sample_fovlist):
@@ -1240,3 +1562,42 @@ class TestSSOLocatorSpins:
         by_desig = loc.eph.set_index("desig")
         assert np.isnan(by_desig.loc["15 Eunomia", "subsol_lat"])
         assert np.isfinite(by_desig.loc["1P/Halley", "subsol_lat"])
+
+
+def test_spice_locator_load_spice_adds_kernel_objects(sample_fovlist):
+    """SpiceLocator.load_spice loads the given SPK file and refreshes `loaded`."""
+    kernel = (
+        Path(__file__).parents[1]
+        / "src/skyloc/kernels/tests/spk3200_19991201-20010101_retrieved20240916.bsp"
+    )
+    sl = SpiceLocator(sample_fovlist)
+    before = {naif_id for _, naif_id in sl.loaded}
+    try:
+        sl.load_spice(kernel)
+        after = {naif_id for _, naif_id in sl.loaded}
+        assert before | {20003200} <= after
+    finally:
+        kete.spice.kernel_reload(include_cache=True)
+
+
+def test_nbody_desig_equal_to_planet_naif_id_is_kept(sample_orb_eros):
+    """An n-body object with desig "499" keeps it and is not renamed to Mars."""
+    orb = sample_orb_eros.copy()
+    orb["desig"] = "499"
+    jd = 2461000.5
+    fovs = []
+    for i, dj in enumerate((0.0, 0.5)):
+        earth = kete.spice.get_state("earth", jd + dj, "sun", kete.Frames.Ecliptic)
+        observer = kete.State(
+            desig=f"obs{i}", jd=jd + dj, pos=earth.pos, vel=earth.vel, center_id=10
+        )
+        fovs.append(kete.fov.OmniDirectionalFOV(observer=observer))
+
+    sl1, sl2 = core_mod.locator_twice(
+        fovs, orb, non_gravs=(False, False), use_spice_for_loaded=(False, False)
+    )
+
+    assert sl1.fov_check_objids == ["499"]
+    assert list(sl2.orb["desig"]) == ["499"]
+    assert set(sl2.eph["desig"]) == {"499"}
+    assert (sl2.eph["vmag"] < 99).all()

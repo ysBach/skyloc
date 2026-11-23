@@ -46,42 +46,29 @@ def _observer_state(location, jd_tdb, index):
     is_loaded, spice_name = is_spk_loaded(location, convert_to="name")
     if is_loaded:
         state = kete.spice.get_state(spice_name, jd_tdb, "sun", kete.Frames.Ecliptic)
-        is_spice_location = True
     elif len(location) == 3:
         state = kete.spice.mpc_code_to_ecliptic(location, jd_tdb)
-        is_spice_location = False
     else:
         raise ValueError(
             f"Unsupported location '{location}'. Use a SPICE-resolvable target/name "
             "or a three-character MPC observatory code."
         )
 
-    observer = kete.State(
+    return kete.State(
         desig=state_desig,
         jd=jd_tdb,
         pos=state.pos,
         vel=state.vel,
         center_id=state.center_id,
     )
-    return observer, is_spice_location
 
 
 def _make_all_sky_fovs(location, epoch_jds_tdb):
     require_kete()
-    pointing = kete.Vector.from_lat_lon(0.0, 0.0)
-    fovs = []
-    for i, jd_tdb in enumerate(epoch_jds_tdb):
-        observer, is_spice_location = _observer_state(location, jd_tdb, i)
-        if is_spice_location:
-            fov = kete.fov.OmniDirectionalFOV(observer=observer)
-        else:
-            fov = kete.fov.ConeFOV(
-                observer=observer,
-                pointing=pointing,
-                angle=180.0,
-            )
-        fovs.append(fov)
-    return fovs
+    return [
+        kete.fov.OmniDirectionalFOV(observer=_observer_state(location, jd_tdb, i))
+        for i, jd_tdb in enumerate(epoch_jds_tdb)
+    ]
 
 
 def _calculate_local_ephemeris(
@@ -93,6 +80,10 @@ def _calculate_local_ephemeris(
     non_gravs=True,
     spins=None,
 ):
+    """Compute kete ephemerides of `objids` at `epoch_jds_tdb` from `location`.
+
+    Each epoch gets an all-sky FOV, so every object is in it.
+    """
     from skyloc.core import SSOLocator
     from skyloc.query import query_orb_by_desig
 
@@ -102,8 +93,6 @@ def _calculate_local_ephemeris(
 
     epoch_jds_tdb = np.asarray(epoch_jds_tdb)
     fovs = _make_all_sky_fovs(location, epoch_jds_tdb)
-    jd0 = float(np.mean(epoch_jds_tdb))
-    dt_limit = float(np.max(np.abs(epoch_jds_tdb - jd0))) + 1.0e-9
 
     loc = SSOLocator(
         fovs=fovs,
@@ -113,12 +102,11 @@ def _calculate_local_ephemeris(
         spins=spins,
     )
     loc.propagate_n_body(
-        jd0=jd0,
+        jd0=None,
         suppress_errors=True,
         include_asteroids=include_asteroids,
     )
     loc.fov_state_check(
-        dt_limit=dt_limit,
         include_asteroids=include_asteroids,
         use_spice_for_loaded=False,
     )
@@ -267,7 +255,7 @@ def _plot_from_df(eph_df, plot_path, *, compact):
     "--include-asteroids/--no-include-asteroids",
     default=True,
     show_default=True,
-    help="Include massive asteroid perturbers in local propagation.",
+    help="Include the masses of the major asteroids in local propagation.",
 )
 @click.option(
     "--use-nongravs/--no-use-nongravs",

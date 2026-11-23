@@ -6,6 +6,19 @@ import pytest
 from skyloc import jplsbdb
 
 
+class _Response:
+    """Stand-in for `requests.Response` that returns a fixed JSON payload."""
+
+    def __init__(self, payload):
+        self._payload = payload
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self._payload
+
+
 @pytest.mark.parametrize("option", ["sb_sat", "sb_xfrag"])
 @pytest.mark.parametrize("value", [False, True])
 def test_boolean_filters_are_encoded(option: str, value: bool) -> None:
@@ -72,7 +85,9 @@ def test_information_queries_return_independent_metadata(
         "signature": {"version": "1.0"},
         "info": {"count": {"an": "2"}},
     }
-    monkeypatch.setattr(jplsbdb, "_query_cached", lambda *_: payload)
+    monkeypatch.setattr(
+        jplsbdb.requests, "get", lambda *args, **kwargs: _Response(payload)
+    )
     query = jplsbdb.SBDBQuery(**params, limit="ignored in information mode")
     assert query._params == expected
 
@@ -92,7 +107,9 @@ def test_query_preserves_requested_boolean_representation(
         "fields": fields,
         "data": [["1", "N", "N", "F", "0.1"], ["2", "Y", "Y", "T", "0.2"]],
     }
-    monkeypatch.setattr(jplsbdb, "_query_cached", lambda *_: payload)
+    monkeypatch.setattr(
+        jplsbdb.requests, "get", lambda *args, **kwargs: _Response(payload)
+    )
 
     result = jplsbdb.SBDBQuery(fields=fields).query(
         neo2bool=convert_flags,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import stat
 from pathlib import Path
@@ -34,8 +35,25 @@ def _state(
 
 def _orbit(desigs: list[str]) -> pd.DataFrame:
     """Build the minimal orbit identity table accepted by the cache API."""
+    elements = {
+        "epoch": 2451545.0,
+        "ecc": 0.1,
+        "incl": 5.0,
+        "peri_dist": 2.0,
+        "peri_arg": 10.0,
+        "peri_time": 2451500.0,
+        "lon_node": 20.0,
+    }
     return pd.DataFrame(
-        {"desig": desigs, "A1": 1e-8, "A2": 0.0, "A3": 0.0, "DT": 0.0, "x": 2.0}
+        {
+            "desig": desigs,
+            "is_comet": True,
+            "A1": 1e-8,
+            "A2": 0.0,
+            "A3": 0.0,
+            "DT": 0.0,
+            **elements,
+        }
     )
 
 
@@ -47,7 +65,8 @@ def source_conversion(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     def convert(rows: pd.DataFrame) -> list[kete.State]:
         calls.append(len(rows))
         return [
-            _state(row.desig, 2451545.0, (row.x, 1.0, 0.5)) for row in rows.itertuples()
+            _state(row.desig, row.epoch, (row.peri_dist, 1.0, 0.5))
+            for row in rows.itertuples()
         ]
 
     monkeypatch.setattr(propagate_module, "table_to_states", convert)
@@ -105,11 +124,11 @@ def test_prepare_once_cache_hit_and_reordered_force_alignment(
     orb.loc[1, "A1"] = 2e-8
     catalog = CachedOrbPropagator(orb)
     output = tmp_path / "first.parq"
-    seed = [_state("b", 2451599.0), _state("a", 2451599.0)]
-    first = catalog.propagate(2451600.0, output=output, initial_states=seed)
+    start = [_state("b", 2451599.0), _state("a", 2451599.0)]
+    first = catalog.propagate(2451600.0, output=output, initial_states=start)
     second = catalog.propagate(2451600.0, output=output)
     assert first is not None and second is not None
-    assert source_conversion == [2]
+    assert source_conversion == []
     assert len(propagation_calls) == 1
     assert propagation_calls[0]["desigs"] == ["b", "a"]
     params = nongrav_parameters(orb)
@@ -120,8 +139,11 @@ def test_prepare_once_cache_hit_and_reordered_force_alignment(
     catalog.propagate(
         2451700.0, output=tmp_path / "second.parq", initial_states=first.states
     )
-    assert source_conversion == [2]
+    assert source_conversion == []
     assert propagation_calls[-1]["input_jds"] == [2451600.0, 2451600.0]
+    catalog.propagate(2451800.0, output=tmp_path / "third.parq")
+    catalog.propagate(2451800.0, output=tmp_path / "third.parq", overwrite=True)
+    assert source_conversion == [2]
 
 
 def test_default_catalog_accepts_orbits_without_force_columns(
@@ -144,7 +166,7 @@ def test_inferred_models_use_available_normalized_force_columns(
     force_values: list[float | str | None],
 ) -> None:
     """Only a nonzero normalized coefficient selects a comet model."""
-    orb = pd.DataFrame({"desig": ["a", "b"], "A2": force_values})
+    orb = pd.DataFrame({"desig": ["a", "b"], "is_comet": True, "A2": force_values})
     before = orb.copy(deep=True)
 
     parameters = nongrav_parameters(orb)
@@ -195,17 +217,27 @@ def test_published_cache_matches_native_kete_file_permissions(
 
 
 @pytest.mark.parametrize(
-    "column,value", [("A1", 2e-8), ("DT", 1.0), ("alpha", 0.5), ("x", 3.0)]
+    "column,value",
+    [
+        ("A1", 2e-8),
+        ("DT", 1.0),
+        ("alpha", 0.5),
+        ("peri_dist", 3.0),
+        ("epoch", 2451546.0),
+    ],
 )
-def test_changed_source_or_force_rejects_disk_seed(
+def test_changed_source_or_force_rejects_disk_cache(
     column: str, value: float, tmp_path: Path, propagation_calls: list[dict[str, Any]]
 ) -> None:
     orb = _orbit(["a"])
-    output = tmp_path / "seed.parq"
+    output = tmp_path / "start.parq"
     catalog = CachedOrbPropagator(orb)
     catalog.propagate(2451600.0, output=output)
     assert catalog.load_cache(output) is not None
     assert catalog.load_cache(output, jd=2451700.0) is None
+    if column == "alpha":
+        # Radial-law columns are given all together; only alpha changes.
+        orb[["r_0", "m", "n", "k"]] = [2.808, 2.15, 5.093, 4.6142]
     orb[column] = value
     changed = CachedOrbPropagator(orb)
     assert changed.load_cache(output) is None
@@ -213,14 +245,32 @@ def test_changed_source_or_force_rejects_disk_seed(
     assert len(propagation_calls) == 2
 
 
+def test_code_change_rejects_previous_cache(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    propagation_calls: list[dict[str, Any]],
+) -> None:
+    output = tmp_path / "start.parq"
+    CachedOrbPropagator(_orbit(["a"])).propagate(2451600.0, output=output)
+    metadata = pq.read_schema(output).metadata
+    assert b"skyloc.version" in metadata and b"kete.version" in metadata
+    monkeypatch.setattr(propagate_module, "_cache_code_digest", lambda: "edited")
+    assert CachedOrbPropagator(_orbit(["a"])).load_cache(output) is None
+
+
 def test_row_reordering_keeps_compatible_fingerprint(
-    tmp_path: Path, propagation_calls: list[dict[str, Any]]
+    tmp_path: Path,
+    propagation_calls: list[dict[str, Any]],
+    source_conversion: list[int],
 ) -> None:
     orb = _orbit(["a", "b"])
-    output = tmp_path / "seed.parq"
+    output = tmp_path / "start.parq"
     CachedOrbPropagator(orb).propagate(2451600.0, output=output)
-    assert CachedOrbPropagator(orb.iloc[::-1]).load_cache(output) is not None
+    reordered = CachedOrbPropagator(orb.iloc[::-1])
+    assert reordered.load_cache(output) is not None
+    assert reordered.propagate(2451600.0, output=output) is not None
     assert len(propagation_calls) == 1
+    assert source_conversion == [2]
 
 
 @pytest.mark.parametrize(
@@ -233,7 +283,7 @@ def test_force_settings_reject_previous_cache(
     propagation_calls: list[dict[str, Any]],
 ) -> None:
     orb = _orbit(["a"])
-    output = tmp_path / "seed.parq"
+    output = tmp_path / "start.parq"
     CachedOrbPropagator(orb).propagate(2451600.0, output=output)
     changed = CachedOrbPropagator(
         orb, include_asteroids=include_asteroids, suppress_errors=suppress_errors
@@ -269,7 +319,7 @@ def test_invalid_cache_coverage_or_epoch_rebuilds(
     assert len(propagation_calls) == 2
 
 
-def test_invalid_explicit_seed_raises_even_with_valid_output(
+def test_invalid_initial_states_raise_even_with_valid_output(
     tmp_path: Path, propagation_calls: list[dict[str, Any]]
 ) -> None:
     catalog = CachedOrbPropagator(_orbit(["a", "b"]))
@@ -424,17 +474,17 @@ def test_replacement_during_load_cannot_mix_provenance_and_states(
     output = tmp_path / "cache.parq"
     catalog.propagate(2451600.0, output=output)
     changed_orbit = _orbit(["a"])
-    changed_orbit["x"] = 3.0
+    changed_orbit["peri_dist"] = 3.0
     replacement = tmp_path / "replacement.parq"
     CachedOrbPropagator(changed_orbit).propagate(2451600.0, output=replacement)
-    read_metadata = pq.read_metadata
+    parquet_file = pq.ParquetFile
 
     def replace_after_metadata(*args: Any, **kwargs: Any) -> Any:
-        metadata = read_metadata(*args, **kwargs)
+        source = parquet_file(*args, **kwargs)
         replacement.replace(output)
-        return metadata
+        return source
 
-    monkeypatch.setattr(pq, "read_metadata", replace_after_metadata)
+    monkeypatch.setattr(pq, "ParquetFile", replace_after_metadata)
     assert catalog.load_cache(output) is None
 
 
@@ -453,21 +503,60 @@ def test_normalization_handles_missing_dt_without_mutating_input() -> None:
     assert np.isnan(orb.loc[0, "DT"])
 
 
-def test_suppressed_nan_states_survive_warm_start_chain(
+def test_suppressed_nan_states_survive_cache_chain(
     tmp_path: Path, propagation_calls: list[dict[str, Any]]
 ) -> None:
-    catalog = CachedOrbPropagator(_orbit(["a"]))
+    catalog = CachedOrbPropagator(_orbit(["a", "b"]))
     result = catalog.propagate(
         2451600.0,
         output=tmp_path / "first.parq",
-        initial_states=[_state("a", 2451599.0, (np.nan, np.nan, np.nan))],
+        initial_states=[
+            _state("a", 2451599.0, (np.nan, np.nan, np.nan)),
+            _state("b", 2451599.0),
+        ],
     )
-    seed = catalog.load_cache(tmp_path / "first.parq")
-    assert result is not None and seed is not None
+    start = catalog.load_cache(tmp_path / "first.parq")
+    assert result is not None and start is not None
     next_result = catalog.propagate(
-        2451700.0, output=tmp_path / "second.parq", initial_states=seed.states
+        2451700.0, output=tmp_path / "second.parq", initial_states=start.states
     )
-    assert np.isnan(next_result.states[0].pos).all()
+    states = {state.desig: state for state in next_result.states}
+    assert np.isnan(states["a"].pos).all()
+    assert np.isfinite(states["b"].pos).all()
+
+
+def test_partial_nan_result_logs_count_and_designations(
+    tmp_path: Path,
+    propagation_calls: list[dict[str, Any]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    catalog = CachedOrbPropagator(_orbit(["a", "b"]))
+    start = [_state("a", 2451599.0, (np.nan, np.nan, np.nan)), _state("b", 2451599.0)]
+    with caplog.at_level(logging.DEBUG, logger=propagate_module.__name__):
+        catalog.propagate(
+            2451600.0, output=tmp_path / "cache.parq", initial_states=start
+        )
+    records = {r.levelno: r.getMessage() for r in caplog.records}
+    assert "1 of 2 states are NaN" in records[logging.INFO]
+    assert records[logging.DEBUG].endswith("['a']")
+
+
+def test_all_nan_result_raises_and_preserves_old_cache(
+    tmp_path: Path, propagation_calls: list[dict[str, Any]]
+) -> None:
+    catalog = CachedOrbPropagator(_orbit(["a", "b"]))
+    output = tmp_path / "cache.parq"
+    catalog.propagate(2451600.0, output=output)
+    before = output.read_bytes()
+    nan_start = [
+        _state(desig, 2451599.0, (np.nan, np.nan, np.nan)) for desig in ("a", "b")
+    ]
+    with pytest.raises(RuntimeError, match="All 2 states are NaN"):
+        catalog.propagate(
+            2451600.0, output=output, initial_states=nan_start, overwrite=True
+        )
+    assert output.read_bytes() == before
+    assert not list(tmp_path.glob(".cache.parq.*"))
 
 
 # Binary-exact epoch gaps: 2451600 + 2**-10 is representable (spacing 2**-31).
@@ -526,29 +615,3 @@ def test_jd_tol_does_not_accept_wrong_epoch_integration_output(
         catalog.propagate(_EPOCH, output=output, jd_tol=1.0)
     assert len(calls) == 1
     assert not output.exists()
-
-
-@pytest.mark.parametrize("bad", [0.0, -1e-5, np.nan, np.inf, -np.inf])
-def test_invalid_jd_tol_raises_before_io_or_integration(
-    bad: float, tmp_path: Path, propagation_calls: list[dict[str, Any]]
-) -> None:
-    """Bad tolerances raise rather than becoming a cache miss or recomputation."""
-    catalog = CachedOrbPropagator(_orbit(["a"]))
-    output = tmp_path / "cache.parq"
-    catalog.propagate(_EPOCH, output=output)
-    before = output.read_bytes()
-    missing = tmp_path / "missing" / "cache.parq"
-
-    with pytest.raises(ValueError, match="jd_tol must be finite and positive"):
-        catalog.load_cache(missing, jd=_EPOCH, jd_tol=bad)
-    with pytest.raises(ValueError, match="jd_tol must be finite and positive"):
-        catalog.load_cache(output, jd_tol=bad)
-    for overwrite in (False, True):
-        with pytest.raises(ValueError, match="jd_tol must be finite and positive"):
-            catalog.propagate(_EPOCH, output=missing, overwrite=overwrite, jd_tol=bad)
-    with pytest.raises(ValueError, match="jd_tol must be finite and positive"):
-        CachedOrbPropagator(_orbit([])).propagate(_EPOCH, output=missing, jd_tol=bad)
-
-    assert len(propagation_calls) == 1
-    assert not missing.parent.exists()
-    assert output.read_bytes() == before

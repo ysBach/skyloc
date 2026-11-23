@@ -1,5 +1,7 @@
 """Tests for SpiceLocator spin plumbing."""
 
+from __future__ import annotations
+
 from pathlib import Path
 from types import MappingProxyType
 
@@ -161,9 +163,7 @@ class TestSpiceLocatorSpins:
             actual_shift_deg, expected_shift_deg, rtol=0, atol=1e-8
         )
 
-    def test_multiple_fovs_with_unspun_only_fov(
-        self, sample_fovlist: kete.fov.FOVList
-    ) -> None:
+    def test_multiple_fovs_with_unspun_only_fov(self, sample_fovlist) -> None:
         """Multiple FOVs concatenate cleanly when one FOV has only unspun targets."""
         sl = SpiceLocator(sample_fovlist, targets=["ceres", "mars"])
         ceres_spin = IAU_ASTEROID_SPINS["ceres"]

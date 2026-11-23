@@ -11,6 +11,13 @@ resolution-markers = [
     "python_full_version == '3.10.*'",
     "python_full_version < '3.10'",
 ]
+conflicts = [[
+    { package = "skyloc", extra = "kete" },
+    { package = "skyloc", extra = "kete-ipac" },
+], [
+    { package = "skyloc", extra = "full" },
+    { package = "skyloc", extra = "kete-ipac" },
+]]
 
 [[package]]
 name = "anywidget"
@@ -20,9 +27,9 @@ resolution-markers = [
     "python_full_version < '3.10'",
 ]
 dependencies = [
-    { name = "ipywidgets" },
-    { name = "psygnal", version = "0.14.2", source = { registry = "https://pypi.org/simple" } },
-    { name = "typing-extensions" },
+    { name = "ipywidgets", marker = "python_full_version < '3.10'" },
+    { name = "psygnal", version = "0.14.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
+    { name = "typing-extensions", marker = "python_full_version < '3.10'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/be/5e/cbea445bf062b81e4d366ca29dae4f0aedc7a64f384afc24670e07bec560/anywidget-0.9.21.tar.gz", hash = "sha256:b8d0172029ac426573053c416c6a587838661612208bb390fa0607862e594b27", size = 390517, upload-time = "2025-11-12T17:06:03.035Z" }
 wheels = [
@@ -43,9 +50,9 @@ resolution-markers = [
     "python_full_version == '3.10.*'",
 ]
 dependencies = [
-    { name = "ipywidgets" },
-    { name = "psygnal", version = "0.15.1", source = { registry = "https://pypi.org/simple" } },
-    { name = "typing-extensions" },
+    { name = "ipywidgets", marker = "python_full_version >= '3.10'" },
+    { name = "psygnal", version = "0.15.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
+    { name = "typing-extensions", marker = "python_full_version >= '3.10'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/79/31/0491d707c674b34267f55d96d6a7148e55e7b6718a271686232cf295fbe2/anywidget-0.11.0.tar.gz", hash = "sha256:6695fbef9449cf8c27f421b96c5837aa37f909ec1f60cfa33add333e1b70b169", size = 426999, upload-time = "2026-04-27T23:42:09.576Z" }
 wheels = [
@@ -628,7 +635,7 @@ resolution-markers = [
     "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" } },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14') or (python_full_version >= '3.14' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/58/01/1253e6698a07380cd31a736d248a3f2a50a7c88779a1813da27503cadc2a/contourpy-1.3.3.tar.gz", hash = "sha256:083e12155b210502d0bca491432bb04d56dc3432f95a979b429f2848c3dbe880", size = 13466174, upload-time = "2025-07-26T12:03:12.549Z" }
 wheels = [
@@ -1100,17 +1107,17 @@ resolution-markers = [
     "python_full_version < '3.10'",
 ]
 dependencies = [
-    { name = "colorama", marker = "sys_platform == 'win32'" },
-    { name = "decorator" },
-    { name = "exceptiongroup" },
-    { name = "jedi", version = "0.19.2", source = { registry = "https://pypi.org/simple" } },
-    { name = "matplotlib-inline" },
-    { name = "pexpect", marker = "sys_platform != 'win32'" },
-    { name = "prompt-toolkit", version = "3.0.52", source = { registry = "https://pypi.org/simple" } },
-    { name = "pygments" },
-    { name = "stack-data" },
-    { name = "traitlets", version = "5.15.1", source = { registry = "https://pypi.org/simple" } },
-    { name = "typing-extensions" },
+    { name = "colorama", marker = "python_full_version < '3.10' and sys_platform == 'win32'" },
+    { name = "decorator", marker = "python_full_version < '3.10'" },
+    { name = "exceptiongroup", marker = "python_full_version < '3.10'" },
+    { name = "jedi", version = "0.19.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
+    { name = "matplotlib-inline", marker = "python_full_version < '3.10'" },
+    { name = "pexpect", marker = "python_full_version < '3.10' and sys_platform != 'win32'" },
+    { name = "prompt-toolkit", version = "3.0.52", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
+    { name = "pygments", marker = "python_full_version < '3.10'" },
+    { name = "stack-data", marker = "python_full_version < '3.10'" },
+    { name = "traitlets", version = "5.15.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
+    { name = "typing-extensions", marker = "python_full_version < '3.10'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/b1/b9/3ba6c45a6df813c09a48bac313c22ff83efa26cbb55011218d925a46e2ad/ipython-8.18.1.tar.gz", hash = "sha256:ca6f079bb33457c66e233e4580ebfc4128855b4cf6370dddd73842a9563e8a27", size = 5486330, upload-time = "2023-11-27T09:58:34.596Z" }
 wheels = [
@@ -1125,17 +1132,17 @@ resolution-markers = [
     "python_full_version == '3.10.*'",
 ]
 dependencies = [
-    { name = "colorama", marker = "sys_platform == 'win32'" },
-    { name = "decorator" },
-    { name = "exceptiongroup" },
-    { name = "jedi", version = "0.20.0", source = { registry = "https://pypi.org/simple" } },
-    { name = "matplotlib-inline" },
-    { name = "pexpect", marker = "sys_platform != 'emscripten' and sys_platform != 'win32'" },
-    { name = "prompt-toolkit", version = "3.0.53", source = { registry = "https://pypi.org/simple" } },
-    { name = "pygments" },
-    { name = "stack-data" },
-    { name = "traitlets", version = "5.16.1", source = { registry = "https://pypi.org/simple" } },
-    { name = "typing-extensions" },
+    { name = "colorama", marker = "python_full_version == '3.10.*' and sys_platform == 'win32'" },
+    { name = "decorator", marker = "python_full_version == '3.10.*'" },
+    { name = "exceptiongroup", marker = "python_full_version == '3.10.*'" },
+    { name = "jedi", version = "0.20.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*'" },
+    { name = "matplotlib-inline", marker = "python_full_version == '3.10.*'" },
+    { name = "pexpect", marker = "python_full_version == '3.10.*' and sys_platform != 'emscripten' and sys_platform != 'win32'" },
+    { name = "prompt-toolkit", version = "3.0.53", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*'" },
+    { name = "pygments", marker = "python_full_version == '3.10.*'" },
+    { name = "stack-data", marker = "python_full_version == '3.10.*'" },
+    { name = "traitlets", version = "5.16.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*'" },
+    { name = "typing-extensions", marker = "python_full_version == '3.10.*'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/40/18/f8598d287006885e7136451fdea0755af4ebcbfe342836f24deefaed1164/ipython-8.39.0.tar.gz", hash = "sha256:4110ae96012c379b8b6db898a07e186c40a2a1ef5d57a7fa83166047d9da7624", size = 5513971, upload-time = "2026-03-27T10:02:13.94Z" }
 wheels = [
@@ -1155,17 +1162,17 @@ resolution-markers = [
     "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
-    { name = "colorama", marker = "sys_platform == 'win32'" },
-    { name = "ipython-pygments-lexers" },
-    { name = "jedi", version = "0.20.0", source = { registry = "https://pypi.org/simple" } },
-    { name = "matplotlib-inline" },
-    { name = "pexpect", marker = "sys_platform != 'emscripten' and sys_platform != 'win32'" },
-    { name = "prompt-toolkit", version = "3.0.53", source = { registry = "https://pypi.org/simple" } },
-    { name = "psutil", marker = "sys_platform != 'cygwin' and sys_platform != 'emscripten'" },
-    { name = "pygments" },
-    { name = "stack-data" },
-    { name = "traitlets", version = "5.16.1", source = { registry = "https://pypi.org/simple" } },
-    { name = "typing-extensions", marker = "python_full_version < '3.12'" },
+    { name = "colorama", marker = "python_full_version >= '3.11' and sys_platform == 'win32'" },
+    { name = "ipython-pygments-lexers", marker = "python_full_version >= '3.11'" },
+    { name = "jedi", version = "0.20.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "matplotlib-inline", marker = "python_full_version >= '3.11'" },
+    { name = "pexpect", marker = "python_full_version >= '3.11' and sys_platform != 'emscripten' and sys_platform != 'win32'" },
+    { name = "prompt-toolkit", version = "3.0.53", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "psutil", marker = "python_full_version >= '3.11' and sys_platform != 'cygwin' and sys_platform != 'emscripten'" },
+    { name = "pygments", marker = "python_full_version >= '3.11'" },
+    { name = "stack-data", marker = "python_full_version >= '3.11'" },
+    { name = "traitlets", version = "5.16.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "typing-extensions", marker = "python_full_version == '3.11.*'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/c4/bc/e05ae123712ce4e1fde4408eedca1791fc1ff832684565132ea1dc646092/ipython-9.17.0.tar.gz", hash = "sha256:1dc69e6966b270fb259f676c71a21450e63607729b14a672b942914a54e8b730", size = 4538547, upload-time = "2026-08-28T09:00:58.233Z" }
 wheels = [
@@ -1177,7 +1184,7 @@ name = "ipython-pygments-lexers"
 version = "1.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pygments" },
+    { name = "pygments", marker = "python_full_version >= '3.11'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ef/4c/5dd1d8af08107f88c7f741ead7a40854b8ac24ddf9ae850afbcf698aa552/ipython_pygments_lexers-1.1.1.tar.gz", hash = "sha256:09c0138009e56b6854f9535736f4171d855c8c08a563a0dcd8022f78355c7e81", size = 8393, upload-time = "2025-01-17T11:24:34.505Z" }
 wheels = [
@@ -1190,12 +1197,12 @@ version = "8.1.9"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "comm" },
-    { name = "ipython", version = "8.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
-    { name = "ipython", version = "8.39.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*'" },
-    { name = "ipython", version = "9.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "ipython", version = "8.18.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "ipython", version = "8.39.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version == '3.10.*' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "ipython", version = "9.17.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
     { name = "jupyterlab-widgets" },
-    { name = "traitlets", version = "5.15.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
-    { name = "traitlets", version = "5.16.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
+    { name = "traitlets", version = "5.15.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "traitlets", version = "5.16.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.10' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
     { name = "widgetsnbextension" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/c9/7c/6db60eddf38547353b06d57941f5eee22a990640ce30479fd71a810507f2/ipywidgets-8.1.9.tar.gz", hash = "sha256:bcccba38a6ec3253f7a39c943cea5b9ad01999ce071396171adbc51c6a6a8613", size = 117252, upload-time = "2026-08-18T08:54:24.123Z" }
@@ -1247,7 +1254,7 @@ resolution-markers = [
     "python_full_version < '3.10'",
 ]
 dependencies = [
-    { name = "parso" },
+    { name = "parso", marker = "python_full_version < '3.10'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/72/3a/79a912fbd4d8dd6fbb02bf69afd3bb72cf0c729bb3063c6f4498603db17a/jedi-0.19.2.tar.gz", hash = "sha256:4770dc3de41bde3966b02eb84fbcf557fb33cce26ad23da12c742fb50ecb11f0", size = 1231287, upload-time = "2024-11-11T01:41:42.873Z" }
 wheels = [
@@ -1268,7 +1275,7 @@ resolution-markers = [
     "python_full_version == '3.10.*'",
 ]
 dependencies = [
-    { name = "parso" },
+    { name = "parso", marker = "python_full_version >= '3.10'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/46/b7/a3635f6a2d7cf5b5dd98064fc1d5fbbafcb25477bcea204a3a92145d158b/jedi-0.20.0.tar.gz", hash = "sha256:c3f4ccbd276696f4b19c54618d4fb18f9fc24b0aef02acf704b23f487daa1011", size = 3119416, upload-time = "2026-05-01T23:38:47.814Z" }
 wheels = [
@@ -1295,41 +1302,71 @@ wheels = [
 
 [[package]]
 name = "kete"
-version = "1.1.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "astropy", version = "6.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
-    { name = "astropy", version = "6.1.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*'" },
-    { name = "astropy", version = "7.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "matplotlib", version = "3.9.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
-    { name = "matplotlib", version = "3.10.8", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
-    { name = "matplotlib-label-lines" },
-    { name = "numpy", version = "1.26.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*'" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "pandas", version = "3.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "requests" },
-    { name = "scipy", version = "1.13.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
-    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*'" },
-    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+version = "1.1.4"
+source = { git = "https://github.com/Caltech-IPAC/kete.git?tag=v1.1.4#947ded9502ee07770abfa82b26f4c660717af2c0" }
+resolution-markers = [
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.10.*'",
+    "python_full_version < '3.10'",
 ]
+dependencies = [
+    { name = "astropy", version = "6.0.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "astropy", version = "6.1.7", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version == '3.10.*' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "astropy", version = "7.2.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "matplotlib", version = "3.9.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "matplotlib", version = "3.10.8", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.10' and python_full_version < '3.14' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "matplotlib-label-lines", version = "0.8.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14'" },
+    { name = "numpy", version = "1.26.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version == '3.10.*' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "pandas", version = "3.0.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "requests", marker = "python_full_version < '3.14'" },
+    { name = "scipy", version = "1.13.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version == '3.10.*' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+]
+
+[[package]]
+name = "kete"
+version = "3.3.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.10.*'",
+    "python_full_version < '3.10'",
+]
+dependencies = [
+    { name = "astropy", version = "6.0.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "astropy", version = "6.1.7", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version == '3.10.*' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "astropy", version = "7.2.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "matplotlib", version = "3.9.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "matplotlib", version = "3.10.8", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.10' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "matplotlib-label-lines", version = "0.8.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "numpy", version = "1.26.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version == '3.10.*' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "pandas", version = "3.0.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "requests" },
+    { name = "scipy", version = "1.13.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version == '3.10.*' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/0c/ad/706fda72a2bcae813abc01f04bc04a9d02ed8293a8aa789f4b9ddcdbcbf2/kete-3.3.0.tar.gz", hash = "sha256:abad711117599ee7d60e625f9e8b1cde03d83f69de967d8be52d12d505c8e636", size = 82166696, upload-time = "2026-10-09T08:47:16.006Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d8/9d/1bae8960137a080ece60b356ad2c7d21a14efe6364f91b61cbcb5910a129/kete-1.1.0-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:ebd59d14ec1dc401fb264f8bea191f55e18379dfa7324ca80c710926d3eaf843", size = 6804369, upload-time = "2025-04-22T07:08:58.82Z" },
-    { url = "https://files.pythonhosted.org/packages/b4/01/795fb488de0c5baf85839016079be6d59aa3aff10ba7ea57a6ed596d665c/kete-1.1.0-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:499383892bffd0332358e09da1d81b7a8db4cfb7f681b87d6f8c14c7e9856cb6", size = 7925233, upload-time = "2025-04-22T07:09:00.659Z" },
-    { url = "https://files.pythonhosted.org/packages/1b/51/c7de41b8c5d5b790788f0c9dae10d1caa2756511437786ce4c1fe53556e5/kete-1.1.0-cp310-cp310-win_amd64.whl", hash = "sha256:4b4871567a53e530d0650c90dd68731127faee745e1ab2d770c1a1db5f9f1031", size = 7634579, upload-time = "2025-04-22T07:09:02.297Z" },
-    { url = "https://files.pythonhosted.org/packages/7d/07/5f15486ef61236e45885fbb567a26148ce37a975be556c24e887b45b3dfa/kete-1.1.0-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:a9ad98af3e91ab900fae20ebd4a6bb21a9832cd822b9b47790b0c7e56f7a697d", size = 6804833, upload-time = "2025-04-22T07:09:04.348Z" },
-    { url = "https://files.pythonhosted.org/packages/e8/c6/c5aefc90cecc397ea0c4ad06ec6dfe05fa32bf4c8033bc15059306a4bc66/kete-1.1.0-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:8aa55bced9512cf17ee54de1cd7a1f6437222491b28188f89b147d1efa3d51a5", size = 7925329, upload-time = "2025-04-22T07:09:05.934Z" },
-    { url = "https://files.pythonhosted.org/packages/9e/15/35522360704ed644d1b40b5adfdd5fd12205de30f32b0df6530607777c01/kete-1.1.0-cp311-cp311-win_amd64.whl", hash = "sha256:70b1a7b91f8289942202b5ca31de0a253554781b7873b6b73c1e4a2f763700df", size = 7634690, upload-time = "2025-04-22T07:09:07.653Z" },
-    { url = "https://files.pythonhosted.org/packages/d8/da/6dc2efeab337ab5d5cb2ed90d2574e5c8094c6181f58f434a7680c4d582b/kete-1.1.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:a516f1dc1723a06640363c65a5626c8cdd8d8c6800ca49a8369482fc77e59ca2", size = 6798950, upload-time = "2025-04-22T07:09:09.797Z" },
-    { url = "https://files.pythonhosted.org/packages/dc/d4/b78a8c21be77e5aad63f68952fe7c423b45be6ff64834beef77f1abc199f/kete-1.1.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:ed30613079fada53453c9bda4e62a8c73b907dbafb2760dc5466775d0190658f", size = 7925717, upload-time = "2025-04-22T07:09:13.659Z" },
-    { url = "https://files.pythonhosted.org/packages/17/c7/dfc31d1a6d7c1569febfd6ab938298f77dafe63de3fb6ecdc00922a6732d/kete-1.1.0-cp312-cp312-win_amd64.whl", hash = "sha256:8723d88f08fec1d57f2fab5c9ce777ba105b52a0189a35505920df68d4ad45ae", size = 7635048, upload-time = "2025-04-22T07:09:15.301Z" },
-    { url = "https://files.pythonhosted.org/packages/15/41/ef1cb4fcec731479277089473184f1736a36b9e72162034dca22c03af9a7/kete-1.1.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:9f7bda43fa7a862158a5eb43630e9404c7e221664a2456ccfbd01732da92aa6b", size = 6798167, upload-time = "2025-04-22T07:09:16.94Z" },
-    { url = "https://files.pythonhosted.org/packages/be/92/be7fbab11e7f5fb2b792f19ad94205b4a0dfbbd326b56eaafcfd45a52ffc/kete-1.1.0-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:edd56b0eb0c1aea464a8c0fb93f42e8243485793fa646964847abbe385b091c8", size = 7925248, upload-time = "2025-04-22T07:09:18.504Z" },
-    { url = "https://files.pythonhosted.org/packages/70/0d/46fd6478f31f4ff6badd941f55d534e2af4a94a2f5a4a19ffaee9cff28f7/kete-1.1.0-cp313-cp313-win_amd64.whl", hash = "sha256:6209c68a4a8ba83415756d2732f7a69df0830f97c557afdb1a6dbd11d2f3fe01", size = 7634844, upload-time = "2025-04-22T07:09:20.129Z" },
-    { url = "https://files.pythonhosted.org/packages/13/57/b5f89a8ff06849f10428f10aa42fa048a3bca64364045775c7c54bb6ea9b/kete-1.1.0-cp39-cp39-macosx_11_0_arm64.whl", hash = "sha256:fa8c26c8f79f784e7a9805e316b68383ddb1a052135b764585a9e250a5554136", size = 6806070, upload-time = "2025-04-22T07:09:21.869Z" },
-    { url = "https://files.pythonhosted.org/packages/49/e8/de46720e56bd834842bd10a772b5fb85ac28ec2dea2068ac78d3af8d7c43/kete-1.1.0-cp39-cp39-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:f84731d848c604e51ed3a0d18ee3346e344d1f2be9e28f7e1be03cc982d3ef55", size = 7926086, upload-time = "2025-04-22T07:09:23.914Z" },
-    { url = "https://files.pythonhosted.org/packages/35/25/1483f1eb0bb84a26a76d2dc3f1d03e8bdc3ea4647b273be784577807f51b/kete-1.1.0-cp39-cp39-win_amd64.whl", hash = "sha256:1c8dc3d190e986d8349512a11483f9bb38f4c2c19778d5c981fee4f25a5e9883", size = 7635461, upload-time = "2025-04-22T07:09:25.655Z" },
+    { url = "https://files.pythonhosted.org/packages/b0/a4/80f49f7aaf5c34b3f39bd66826c0a741381388dae52a26bbd2df021a7379/kete-3.3.0-cp39-abi3-macosx_10_12_x86_64.whl", hash = "sha256:f64c19ebf9a6129efc499c746522adab663881c61c219ed79246d08a21f7af82", size = 11454589, upload-time = "2026-10-09T08:47:03.808Z" },
+    { url = "https://files.pythonhosted.org/packages/2f/73/cdb9865cf5fda4240a47d8842e81776b58f143c36f77eca58fa7436449cc/kete-3.3.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:0e46521a6d77105f0efcfcd40e4dc4a8dd3127894931a316789232f040643a73", size = 10766573, upload-time = "2026-10-09T08:47:06.198Z" },
+    { url = "https://files.pythonhosted.org/packages/55/82/18bcffa6cefc039508b5d0f5cae899bdf32ea1ef152216d41688bc46188d/kete-3.3.0-cp39-abi3-manylinux_2_35_aarch64.whl", hash = "sha256:477c51295b8fac5b185d4de762b7ede3dfe2c44ebdf21c9c32c047f485d1cf54", size = 12682123, upload-time = "2026-10-09T08:47:08.631Z" },
+    { url = "https://files.pythonhosted.org/packages/8e/cc/259efdcdbcdd9e4655f22e77c855f4fa95ce46cde6d376edcb9e2ee36515/kete-3.3.0-cp39-abi3-manylinux_2_35_x86_64.whl", hash = "sha256:ef2da249ee4bec491a9a7b5c169071405272f92d3f04e96a34126754cd707645", size = 12435639, upload-time = "2026-10-09T08:47:10.868Z" },
+    { url = "https://files.pythonhosted.org/packages/43/f9/eee840c811cd369f6ae325b45541dcc0eb04c7b26ee37db539602fd8af26/kete-3.3.0-cp39-abi3-win_amd64.whl", hash = "sha256:fa46bf9ee5888ffd34c62fc419768560ed4caf71358149b25ea4008916debc86", size = 11446659, upload-time = "2026-10-09T08:47:13.146Z" },
 ]
 
 [[package]]
@@ -1716,17 +1753,17 @@ resolution-markers = [
     "python_full_version == '3.10.*'",
 ]
 dependencies = [
-    { name = "contourpy", version = "1.3.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "contourpy", version = "1.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "cycler" },
-    { name = "fonttools", version = "4.61.1", source = { registry = "https://pypi.org/simple" } },
-    { name = "kiwisolver", version = "1.4.9", source = { registry = "https://pypi.org/simple" } },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "packaging" },
-    { name = "pillow", version = "12.1.0", source = { registry = "https://pypi.org/simple" } },
-    { name = "pyparsing" },
-    { name = "python-dateutil" },
+    { name = "contourpy", version = "1.3.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*'" },
+    { name = "contourpy", version = "1.3.3", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14') or (python_full_version >= '3.14' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "cycler", marker = "(python_full_version >= '3.10' and python_full_version < '3.14') or (python_full_version >= '3.14' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "fonttools", version = "4.61.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.10' and python_full_version < '3.14') or (python_full_version >= '3.14' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "kiwisolver", version = "1.4.9", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.10' and python_full_version < '3.14') or (python_full_version >= '3.14' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14') or (python_full_version >= '3.14' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "packaging", marker = "(python_full_version >= '3.10' and python_full_version < '3.14') or (python_full_version >= '3.14' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "pillow", version = "12.1.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.10' and python_full_version < '3.14') or (python_full_version >= '3.14' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "pyparsing", marker = "(python_full_version >= '3.10' and python_full_version < '3.14') or (python_full_version >= '3.14' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "python-dateutil", marker = "(python_full_version >= '3.10' and python_full_version < '3.14') or (python_full_version >= '3.14' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/8a/76/d3c6e3a13fe484ebe7718d14e269c9569c4eb0020a968a327acb3b9a8fe6/matplotlib-3.10.8.tar.gz", hash = "sha256:2299372c19d56bcd35cf05a2738308758d32b9eaed2371898d8f5bd33f084aa3", size = 34806269, upload-time = "2025-12-10T22:56:51.155Z" }
 wheels = [
@@ -1791,8 +1828,8 @@ name = "matplotlib-inline"
 version = "0.2.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "traitlets", version = "5.15.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
-    { name = "traitlets", version = "5.16.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
+    { name = "traitlets", version = "5.15.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "traitlets", version = "5.16.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.10' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/bd/c0/9f7c9a46090390368a4d7bcb76bb87a4a36c421e4c0792cdb53486ffac7a/matplotlib_inline-0.2.2.tar.gz", hash = "sha256:72f3fe8fce36b70d4a5b612f899090cd0401deddc4ea90e1572b9f4bfb058c79", size = 8150, upload-time = "2026-05-08T17:33:33.49Z" }
 wheels = [
@@ -1801,15 +1838,49 @@ wheels = [
 
 [[package]]
 name = "matplotlib-label-lines"
+version = "0.8.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.10.*'",
+    "python_full_version < '3.10'",
+]
+dependencies = [
+    { name = "matplotlib", version = "3.9.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "matplotlib", version = "3.10.8", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.10' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "more-itertools" },
+    { name = "numpy", version = "1.26.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version == '3.10.*' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/0d/8f/696490f3011f787fe1126c182e2edbbca92bea4811a62100296e04288e5c/matplotlib_label_lines-0.8.0.tar.gz", hash = "sha256:9092e4df7a923a14ad3fb8e6b6ec2852e0ee9cf21cfd226a1318fd289dce8796", size = 684431, upload-time = "2025-02-05T11:02:43.996Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/05/e8/c1d983e7eca45b97ce86c0a0d77e12c22df0887b70bcec22afed02949d22/matplotlib_label_lines-0.8.0-py3-none-any.whl", hash = "sha256:d865a63d7b6b5d12b3d47b6c4a6b356913f2e659fddfbea5eb4cc323a306de9d", size = 690250, upload-time = "2025-02-05T11:02:42.339Z" },
+]
+
+[[package]]
+name = "matplotlib-label-lines"
 version = "0.8.1"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.10.*'",
+    "python_full_version < '3.10'",
+]
 dependencies = [
-    { name = "matplotlib", version = "3.9.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
-    { name = "matplotlib", version = "3.10.8", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
-    { name = "more-itertools" },
-    { name = "numpy", version = "1.26.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
-    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*'" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "matplotlib", version = "3.9.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "matplotlib", version = "3.10.8", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.10' and python_full_version < '3.14' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "more-itertools", marker = "python_full_version < '3.14'" },
+    { name = "numpy", version = "1.26.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version == '3.10.*' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/25/7f/b351ad774a169b996acfff8ee535c92a00c0f014811f43025001a686c417/matplotlib_label_lines-0.8.1.tar.gz", hash = "sha256:029cd9f63f55186e8902fb4d83216a4bf14ffedd1ea5411a2f99e2ef1985b1b5", size = 819651, upload-time = "2025-04-25T15:37:07.133Z" }
 wheels = [
@@ -2275,7 +2346,7 @@ name = "pexpect"
 version = "4.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ptyprocess" },
+    { name = "ptyprocess", marker = "python_full_version < '3.11' or (sys_platform != 'emscripten' and sys_platform != 'win32')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/42/92/cc564bf6381ff43ce1f4d06852fc19a2f11d180f23dc32d9588bee2f149d/pexpect-4.9.0.tar.gz", hash = "sha256:ee7d41123f3c9911050ea2c2dac107568dc43b2d3b0c7557a33212c398ead30f", size = 166450, upload-time = "2023-11-25T09:07:26.339Z" }
 wheels = [
@@ -2552,7 +2623,7 @@ resolution-markers = [
     "python_full_version < '3.10'",
 ]
 dependencies = [
-    { name = "wcwidth" },
+    { name = "wcwidth", marker = "python_full_version < '3.10'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a1/96/06e01a7b38dce6fe1db213e061a4602dd6032a8a97ef6c1a862537732421/prompt_toolkit-3.0.52.tar.gz", hash = "sha256:28cde192929c8e7321de85de1ddbe736f1375148b02f2e17edd840042b1be855", size = 434198, upload-time = "2025-08-27T15:24:02.057Z" }
 wheels = [
@@ -2573,7 +2644,7 @@ resolution-markers = [
     "python_full_version == '3.10.*'",
 ]
 dependencies = [
-    { name = "wcwidth" },
+    { name = "wcwidth", marker = "python_full_version >= '3.10'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/7d/ea/39b988c938f75cb75d7045b5c69f8bfed47ee2152c8837fb403de29d6fb8/prompt_toolkit-3.0.53.tar.gz", hash = "sha256:9ec8a0ad96d5c56148b3f914aa79c1564c3fde5d2e6b876e7bc327e353cf8fa6", size = 435492, upload-time = "2026-07-26T20:56:14.758Z" }
 wheels = [
@@ -3183,7 +3254,7 @@ resolution-markers = [
     "python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" } },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14') or (python_full_version >= '3.14' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/56/3e/9cca699f3486ce6bc12ff46dc2031f1ec8eb9ccc9a320fdaf925f1417426/scipy-1.17.0.tar.gz", hash = "sha256:2591060c8e648d8b96439e111ac41fd8342fdeff1876be2e19dea3fe8930454e", size = 30396830, upload-time = "2026-01-10T21:34:23.009Z" }
 wheels = [
@@ -3321,16 +3392,19 @@ dependencies = [
 
 [package.optional-dependencies]
 full = [
-    { name = "anywidget", version = "0.9.21", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
-    { name = "anywidget", version = "0.11.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
+    { name = "anywidget", version = "0.9.21", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "anywidget", version = "0.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.10' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
     { name = "ipywidgets" },
-    { name = "kete" },
-    { name = "matplotlib", version = "3.9.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
-    { name = "matplotlib", version = "3.10.8", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
+    { name = "kete", version = "3.3.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "matplotlib", version = "3.9.4", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.10' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
+    { name = "matplotlib", version = "3.10.8", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.10' and extra != 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-full' and extra == 'extra-6-skyloc-kete-ipac') or (extra == 'extra-6-skyloc-kete' and extra == 'extra-6-skyloc-kete-ipac')" },
     { name = "plotly" },
 ]
 kete = [
-    { name = "kete" },
+    { name = "kete", version = "3.3.0", source = { registry = "https://pypi.org/simple" } },
+]
+kete-ipac = [
+    { name = "kete", version = "1.1.4", source = { git = "https://github.com/Caltech-IPAC/kete.git?tag=v1.1.4#947ded9502ee07770abfa82b26f4c660717af2c0" }, marker = "python_full_version < '3.14'" },
 ]
 
 [package.dev-dependencies]
@@ -3347,7 +3421,8 @@ requires-dist = [
     { name = "click" },
     { name = "healpy" },
     { name = "ipywidgets", marker = "extra == 'full'", specifier = ">=8,<9" },
-    { name = "kete", marker = "extra == 'kete'", specifier = ">=1.0.8,<2.0.0" },
+    { name = "kete", marker = "python_full_version < '3.14' and extra == 'kete-ipac'", git = "https://github.com/Caltech-IPAC/kete.git?tag=v1.1.4" },
+    { name = "kete", marker = "extra == 'kete'", specifier = ">=3.3,<3.4" },
     { name = "matplotlib", marker = "extra == 'full'" },
     { name = "numba" },
     { name = "numpy" },
@@ -3359,7 +3434,7 @@ requires-dist = [
     { name = "skyloc", extras = ["kete"], marker = "extra == 'full'" },
     { name = "spiceypy" },
 ]
-provides-extras = ["kete", "full"]
+provides-extras = ["kete", "kete-ipac", "full"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=6" }]

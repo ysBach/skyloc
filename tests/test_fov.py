@@ -7,6 +7,7 @@ from collections.abc import Callable
 
 import kete
 import numpy as np
+import pyarrow.parquet as pq
 import pytest
 
 import skyloc as sloc
@@ -57,12 +58,28 @@ def test_fov_factories_preserve_observer_coordinates(
 
     observer, fov = factory(**inputs, **geometry, fov_to_sun=fov_to_sun)
 
-    for state in (observer, fov.observer):
-        assert state.center_id == (10 if fov_to_sun else 399)
-        assert state.jd == expected.jd
-        assert state.desig == expected.desig
-        np.testing.assert_array_equal(state.pos, expected.pos)
-        np.testing.assert_array_equal(state.vel, expected.vel)
+    # Factory state preserves requested frame contract and exact coordinates
+    assert observer.center_id == (10 if fov_to_sun else 399)
+    assert observer.jd == expected.jd
+    assert observer.desig == expected.desig
+    assert observer.pos.frame == expected.pos.frame
+    assert observer.vel.frame == expected.vel.frame
+    np.testing.assert_array_equal(observer.pos, expected.pos)
+    np.testing.assert_array_equal(observer.vel, expected.vel)
+
+    # With kete (>=3.3), the FOV observer accessor can show the same
+    # physical vector in the ecliptic frame.
+    assert fov.observer.center_id == (10 if fov_to_sun else 399)
+    assert fov.observer.jd == expected.jd
+    assert fov.observer.desig == expected.desig
+    if fov.observer.pos.frame == expected.pos.frame:
+        np.testing.assert_array_equal(fov.observer.pos, expected.pos)
+        np.testing.assert_array_equal(fov.observer.vel, expected.vel)
+    else:
+        fov_obs_pos = fov.observer.pos.change_frame(expected.pos.frame)
+        fov_obs_vel = fov.observer.vel.change_frame(expected.vel.frame)
+        np.testing.assert_allclose(fov_obs_pos, expected.pos, atol=1e-15, rtol=1e-15)
+        np.testing.assert_allclose(fov_obs_vel, expected.vel, atol=1e-15, rtol=1e-15)
 
 
 POS_VEL = dict(pos_au=[0.001, 0.002, 0.003], vel_aupd=[0.0001, 0.0002, 0.0003])
@@ -120,12 +137,28 @@ def test_fov_factories_default_missing_state_vectors_to_zero(
         "observer", sample_jd_tdb, **geometry, **kwargs, fov_to_sun=fov_to_sun
     )
 
-    for state in (observer, fov.observer):
-        assert state.center_id == (10 if fov_to_sun else 399)
-        assert state.jd == expected.jd
-        assert state.desig == expected.desig
-        np.testing.assert_array_equal(state.pos, expected.pos)
-        np.testing.assert_array_equal(state.vel, expected.vel)
+    # Factory state preserves requested frame contract and exact coordinates
+    assert observer.center_id == (10 if fov_to_sun else 399)
+    assert observer.jd == expected.jd
+    assert observer.desig == expected.desig
+    assert observer.pos.frame == expected.pos.frame
+    assert observer.vel.frame == expected.vel.frame
+    np.testing.assert_array_equal(observer.pos, expected.pos)
+    np.testing.assert_array_equal(observer.vel, expected.vel)
+
+    # With kete (>=3.3), the FOV observer accessor can show the same
+    # physical vector in the ecliptic frame.
+    assert fov.observer.center_id == (10 if fov_to_sun else 399)
+    assert fov.observer.jd == expected.jd
+    assert fov.observer.desig == expected.desig
+    if fov.observer.pos.frame == expected.pos.frame:
+        np.testing.assert_array_equal(fov.observer.pos, expected.pos)
+        np.testing.assert_array_equal(fov.observer.vel, expected.vel)
+    else:
+        fov_obs_pos = fov.observer.pos.change_frame(expected.pos.frame)
+        fov_obs_vel = fov.observer.vel.change_frame(expected.vel.frame)
+        np.testing.assert_allclose(fov_obs_pos, expected.pos, atol=1e-15, rtol=1e-15)
+        np.testing.assert_allclose(fov_obs_vel, expected.vel, atol=1e-15, rtol=1e-15)
 
 
 @pytest.mark.parametrize(
@@ -381,3 +414,85 @@ class TestFOVCollection:
         jds = fovc.fov_jds_by_desig(["test_obs_0", "test_obs_2"])
         assert len(jds) == 2
         np.testing.assert_allclose(jds, [sample_jd_tdb, sample_jd_tdb + 2], atol=1e-6)
+
+    def test_persistence_save_load(self, tmp_path):
+        """FOVCollection round-trips cone, rectangle, and omni FOVs via Parquet."""
+        ecl = kete.Frames.Ecliptic
+        observers = [
+            kete.State(
+                f"obs{i}",
+                2461200.5 + 0.1 * i,
+                kete.Vector([1.0, 0.01 * i, 0.001], ecl),
+                kete.Vector([-0.001, 0.017, 1e-5], ecl),
+                center_id=10,
+            )
+            for i in range(3)
+        ]
+        corners = [
+            kete.Vector.from_lat_lon(lat, lon)
+            for lat, lon in [(-1, -1), (-1, 1), (1, 1), (1, -1)]
+        ]
+        fovs = [
+            kete.ConeFOV(kete.Vector([0.0, 1.0, 0.0], ecl), 1.97, observers[0]),
+            kete.RectangleFOV.from_corners(corners, observers[1]),
+            kete.OmniDirectionalFOV(observers[2]),
+        ]
+        fovc = FOVCollection(fovs, fov_desigs=["a", "b", "c"])
+        out_file = tmp_path / "fovs.parq"
+        fovc.save(out_file)
+        with pytest.raises(FileExistsError):
+            fovc.save(out_file)
+        fovc.save(out_file, overwrite=True)
+
+        assert {"desig", "fov_type", "obs_jd", "obs_x", "angle", "corner3_z"} <= set(
+            pq.read_schema(out_file).names
+        )
+        loaded = FOVCollection.load(out_file)
+        assert list(loaded.fov_desigs) == ["a", "b", "c"]
+        assert [type(f) for f in loaded.fovarr] == [type(f) for f in fovs]
+        for got, want in zip(loaded.fovarr, fovs):
+            assert got.observer.desig == want.observer.desig
+            assert got.observer.jd == want.observer.jd
+            for attr in ["pos", "vel"]:
+                np.testing.assert_allclose(
+                    list(getattr(got.observer, attr)),
+                    list(getattr(want.observer, attr)),
+                    rtol=0,
+                    atol=1e-15,
+                )
+        np.testing.assert_allclose(loaded.fovarr[0].angle, 1.97, rtol=0, atol=1e-12)
+        np.testing.assert_allclose(
+            list(loaded.fovarr[0].pointing), [0.0, 1.0, 0.0], rtol=0, atol=1e-15
+        )
+        # kete_ipac (v1.x) can list the same corners from a different first corner.
+        np.testing.assert_allclose(
+            sorted(tuple(c) for c in loaded.fovarr[1].corners),
+            sorted(tuple(c) for c in fovs[1].corners),
+            rtol=0,
+            atol=1e-12,
+        )
+        subset = FOVCollection.load(out_file, filters="obs_jd > 2461200.65")
+        assert list(subset.fov_desigs) == ["c"]
+
+    def test_load_rejects_other_parquet(self, tmp_path):
+        """FOVCollection.load raises for a file without its columns or frame."""
+        observer = kete.State(
+            "obs",
+            2461200.5,
+            kete.Vector([1.0, 0.0, 0.0], kete.Frames.Ecliptic),
+            kete.Vector([0.0, 0.017, 0.0], kete.Frames.Ecliptic),
+            center_id=10,
+        )
+        out_file = tmp_path / "fovs.parq"
+        FOVCollection([kete.OmniDirectionalFOV(observer)]).save(out_file)
+        table = pq.read_table(out_file)
+
+        no_frame = tmp_path / "no_frame.parq"
+        pq.write_table(table.replace_schema_metadata(None), no_frame)
+        with pytest.raises(ValueError, match="skyloc.fov.frame"):
+            FOVCollection.load(no_frame)
+
+        no_angle = tmp_path / "no_angle.parq"
+        pq.write_table(table.drop_columns(["angle"]), no_angle)
+        with pytest.raises(ValueError, match=r"missing columns \['angle'\]"):
+            FOVCollection.load(no_angle)

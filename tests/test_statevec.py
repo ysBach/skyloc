@@ -2,6 +2,8 @@
 
 import kete
 import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from skyloc.keteutils.fov import FOVCollection
@@ -9,8 +11,10 @@ from skyloc.keteutils.statevec import (
     _broadcast_or_validate_length,
     _resolve_obs_pos,
     _state_as_hel_ecl,
+    load_simstates,
     make_kete_state,
     make_kete_states,
+    save_simstates,
 )
 
 
@@ -356,3 +360,95 @@ class TestBroadcastOrValidateLength:
     def test_mismatched_length_array_raises(self):
         with pytest.raises(ValueError, match="x.*jd_tdb"):
             _broadcast_or_validate_length([1, 2], 3, "x")
+
+
+def _sample_states():
+    """Return three Sun-centered states at one epoch."""
+    ecl = kete.Frames.Ecliptic
+    return [
+        kete.State(
+            desig,
+            2461200.5,
+            kete.Vector([1.0 + i, 0.5, -0.1 * i], ecl),
+            kete.Vector([0.001, 0.01 + 1e-4 * i, -2e-4], ecl),
+            center_id=10,
+        )
+        for i, desig in enumerate(["1", "433", "2000 SN17"])
+    ]
+
+
+def _assert_same_states(got, expected):
+    """Assert equal designations, epochs, centers, and ecliptic vectors."""
+    assert [s.desig for s in got] == [s.desig for s in expected]
+    for g, e in zip(got, expected):
+        assert float(g.jd) == float(e.jd)
+        assert g.center_id == e.center_id
+        for a, b in ((g.pos, e.pos), (g.vel, e.vel)):
+            np.testing.assert_allclose(
+                list(a.as_ecliptic), list(b.as_ecliptic), rtol=0, atol=1e-15
+            )
+
+
+def test_save_load_simstates_round_trip(tmp_path):
+    """States saved by skyloc load back, in full or filtered."""
+    states = _sample_states()
+    path = tmp_path / "states.parquet"
+    save_simstates(states, path)
+
+    table = pq.read_table(path)
+    assert table.column_names == [
+        "desig",
+        "jd",
+        "x",
+        "y",
+        "z",
+        "vx",
+        "vy",
+        "vz",
+        "center",
+    ]
+    assert table.schema.metadata[b"skyloc.states.frame"] == b"ecliptic"
+    with pytest.raises(FileExistsError):
+        save_simstates(states, path)
+
+    _assert_same_states(load_simstates(path).states, states)
+    # Unquoted numbers are compared with ``desig`` as strings.
+    subset = load_simstates(path, filters="desig in 1,433")
+    _assert_same_states(subset.states, states[:2])
+    with pytest.raises(ValueError, match="No states"):
+        load_simstates(path, filters="jd < 0")
+
+
+@pytest.mark.parametrize("layout", ["kete1", "kete3", "installed"])
+def test_load_simstates_reads_kete_layouts(tmp_path, layout):
+    """Files of either kete layout load with the installed kete."""
+    states = _sample_states()
+    path = tmp_path / "states.parquet"
+    if layout == "installed":
+        kete.SimultaneousStates(states).save_parquet(str(path))
+    else:
+        if layout == "kete1":
+            # Row 0 equatorial (frame code 1), the others ecliptic (code 2).
+            frame = [1, 2, 2]
+            extra = {
+                "frame": pa.array(frame, pa.int32()),
+                "center": pa.array([10, 10, 10], pa.int64()),
+            }
+        else:
+            frame = [1, 1, 1]
+            extra = {"center": pa.array([10, 10, 10], pa.int32())}
+        pos = [
+            list(s.pos.as_equatorial if f == 1 else s.pos.as_ecliptic)
+            for s, f in zip(states, frame)
+        ]
+        vel = [
+            list(s.vel.as_equatorial if f == 1 else s.vel.as_ecliptic)
+            for s, f in zip(states, frame)
+        ]
+        columns = {"desig": [s.desig for s in states], "jd": [2461200.5] * 3}
+        for i, axis in enumerate("xyz"):
+            columns[axis] = [p[i] for p in pos]
+            columns[f"v{axis}"] = [v[i] for v in vel]
+        pq.write_table(pa.table({**columns, **extra}), path)
+
+    _assert_same_states(load_simstates(path).states, states)

@@ -8,24 +8,35 @@ coordinates), and constructing non-gravitational force models.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
 import os
 import tempfile
 from collections.abc import Iterable, Mapping
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pyarrow.parquet as pq
 
-from ..geometry import calc_subpoints, ecl2eq, eq2gal, observer_geometry, sky_motion_pa
+from ..geometry import (
+    calc_subpoints,
+    ecl2eq,
+    eq2gal,
+    observer_geometry,
+    sky_motion_pa,
+    wrap180,
+)
+from . import _kete_compat
 from ._constants import KETE_ASTEROIDS_PHYSICS
-from ._kete_compat import table_to_states
-from ._kete_import import kete, require_kete
+from ._kete_compat import propagate_n_body, table_to_states
+from ._kete_import import KETE_VERSION, kete, require_kete
+from ._util import jd2float
 
 logger = logging.getLogger(__name__)
 
@@ -49,10 +60,10 @@ def prepare_nbody_orbits(
     use_nongravs: bool = True,
     drop_major_asteroids: bool = True,
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any] | None]:
-    """Partition an orbit table into n-body rows and SPICE-asteroid rows.
+    """Partition an orbit table into n-body rows and major-asteroid rows.
 
-    The five large asteroids kete loads as perturbers (1 Ceres, 2 Pallas,
-    4 Vesta, 10 Hygiea, 704 Interamnia) can report self-impacts when they are
+    The major asteroids, which kete uses as perturbers (1 Ceres, 2 Pallas, 4 Vesta, 10 Hygiea,
+    704 Interamnia) can report self-impacts when they are
     themselves propagated, so they are handled through SPICE rather than
     n-body integration. This is the single place that decides which rows take
     which path.
@@ -72,7 +83,7 @@ def prepare_nbody_orbits(
         Whether to build non-gravitational models. Default is `True`.
 
     drop_major_asteroids : bool, optional
-        If `True`, exclude the SPICE asteroids from `nbody_orb`. The
+        If `True`, exclude the major asteroids from `nbody_orb`. The
         `spice_orb` partition is returned either way. Default is `True`.
 
     Returns
@@ -81,7 +92,7 @@ def prepare_nbody_orbits(
         Rows to propagate by n-body integration.
 
     spice_orb : pandas.DataFrame
-        Rows for the SPICE asteroids, independent of
+        Rows for the major asteroids, independent of
         `drop_major_asteroids`.
 
     models_by_desig : dict or None
@@ -133,22 +144,17 @@ def prepare_nbody_orbits(
         return nbody_orb, spice_orb, None
 
     models = make_nongravs_models(orb, m_ng)
-    if len(models) != len(orb):
-        raise RuntimeError(
-            f"make_nongravs_models returned {len(models)} models "
-            f"for {len(orb)} orbit rows."
-        )
     return nbody_orb, spice_orb, dict(zip(desigs, models))
 
 
 @require_kete
 def replace_loaded_with_spice(states, jd):
-    """Replace states of loaded asteroids with SPICE data.
+    """Replace states of the major asteroids with SPICE data.
 
     **Requires kete**: This function needs kete to be installed.
     Install with: ``pip install skyloc[kete]``
 
-    When `include_asteroids=True` is used in `kete.propagate_n_body`, the 5 large
+    When `include_asteroids=True` is used in `kete.propagate_n_body`, the major
     asteroids (Ceres, Pallas, Vesta, Hygiea, Interamnia) are used as perturbers.
     If these objects are also being propagated, `kete` may produce NaN or inaccurate
     states due to self-collision detection. This function replaces those states
@@ -165,11 +171,11 @@ def replace_loaded_with_spice(states, jd):
     Returns
     -------
     new_states : list of `~kete.State`
-        States with loaded asteroids replaced by SPICE data.
+        States with the major asteroids replaced by SPICE data.
 
     Notes
     -----
-    This function checks each state's designation against the 5 loaded asteroids
+    This function checks each state's designation against the major asteroids
     (by SBDB number or name) and replaces matching states with SPICE-fetched data.
     Non-matching states are passed through unchanged.
     """
@@ -198,8 +204,42 @@ def replace_loaded_with_spice(states, jd):
     return new_states
 
 
-# Bump only when cache interpretation changes without changing fingerprint inputs.
-_NBODY_CACHE_VERSION = 1
+@functools.cache
+def _cache_code_digest() -> str:
+    """Return the SHA-256 of the source files that decide the cached states.
+
+    `propagate.py` holds the cache, force-model, and orbit-selection code, and
+    `_kete_compat.py` holds the orbit-to-state conversion and the propagation
+    call. Any edit to either file changes the digest. Without source files,
+    the installed skyloc version is used instead.
+    """
+    digest = hashlib.sha256()
+    try:
+        for module_file in (__file__, _kete_compat.__file__):
+            digest.update(Path(module_file).read_bytes())
+    except (OSError, TypeError):
+        return f"skyloc {_skyloc_version()}"
+    return digest.hexdigest()
+
+
+def _skyloc_version() -> str:
+    """Return the installed skyloc version, or ``"unknown"``."""
+    try:
+        return version("skyloc")
+    except PackageNotFoundError:
+        return "unknown"
+
+
+# Orbit columns that `table_to_states` reads, besides `desig`.
+_STATE_COLUMNS = (
+    "epoch",
+    "ecc",
+    "incl",
+    "peri_dist",
+    "peri_arg",
+    "peri_time",
+    "lon_node",
+)
 
 
 class CachedOrbPropagator:
@@ -209,8 +249,9 @@ class CachedOrbPropagator:
     propagation or shared state caches are needed. `fetch_orb` still supplies
     orbit data; locators still receive `orb` alongside the propagated states.
 
-    Source states, non-gravitational models, and their fingerprint are built
-    once. SPICE perturbers are excluded using `prepare_nbody_orbits`.
+    Non-gravitational models and the fingerprint are built once. The states
+    from orbital elements are built on the first propagation that starts from
+    them, so a cache hit does not convert any orbit. SPICE perturbers are excluded using `prepare_nbody_orbits`.
     Exclusion matches exact SBDB numbers. Names and SPICE IDs for those five
     bodies are rejected; use their SBDB numbers in `orb['desig']` instead.
     Construct a new catalog when the orbital elements or force settings change.
@@ -233,15 +274,19 @@ class CachedOrbPropagator:
 
     Notes
     -----
-    Cache identity includes the actual source vectors, normalized force
-    parameters, propagation settings, and Kete version. A Kete version change
-    therefore rebuilds caches. Changes to kernels or a locally modified Kete
-    build with an unchanged version require discarding old caches and warm
-    starts.
+    Cache identity includes the designations and the orbit columns that
+    `table_to_states` reads (`epoch`, `ecc`, `incl`, `peri_dist`,
+    `peri_arg`, `peri_time`, `lon_node`), the normalized force parameters,
+    the propagation settings, the Kete version, and the SHA-256 of the
+    source files ``propagate.py`` and ``_kete_compat.py``. Row order does not
+    matter. A Kete version change, or any edit to those two files (even to a
+    comment), rebuilds caches once. Changes to kernels or a locally modified
+    Kete build with an unchanged version require discarding old caches.
 
     Each cache is one Parquet file with its fingerprint and TDB epoch stored
-    in the file's metadata. Moving or renaming that file preserves the cache.
-    Missing or invalid metadata causes a rebuild.
+    in the file's metadata. The skyloc and Kete versions are also stored as
+    labels for people. They are not checked. Moving or renaming that file
+    preserves the cache. Missing or invalid metadata causes a rebuild.
     """
 
     @require_kete
@@ -254,24 +299,31 @@ class CachedOrbPropagator:
         include_asteroids: bool = True,
         suppress_errors: bool = True,
     ) -> None:
-        from .statevec import _SPICE_ASTEROID_ALIASES, select_cached_states
+        from .statevec import _SPICE_ASTEROID_ALIASES
 
         nbody_orb, _, _ = prepare_nbody_orbits(orb, use_nongravs=False)
-        for desig in nbody_orb["desig"]:
-            sbdb_desig = _SPICE_ASTEROID_ALIASES.get(desig.lower())
-            if sbdb_desig is not None:
-                raise ValueError(
-                    f"Reserved SPICE asteroid alias {desig!r}; use SBDB "
-                    f"designation {sbdb_desig!r} in orb['desig']."
-                )
+        missing = [c for c in ("desig", *_STATE_COLUMNS) if c not in nbody_orb.columns]
+        if missing:
+            raise ValueError(f"orb lacks the orbit columns {missing}.")
+        desigs = nbody_orb["desig"].astype(str)
+        aliases = desigs.str.lower().map(_SPICE_ASTEROID_ALIASES)
+        reserved = aliases.notna().to_numpy()
+        if reserved.any():
+            i = int(np.argmax(reserved))
+            raise ValueError(
+                f"Reserved major-asteroid alias {desigs.iloc[i]!r}; use SBDB "
+                f"designation {aliases.iloc[i]!r} in orb['desig']."
+            )
         parameters = (
             nongrav_parameters(orb, m_ng)
             if use_nongravs and len(nbody_orb)
             else [None] * len(orb)
         )
         parameters = dict(zip(orb["desig"], parameters))
-        self._states = tuple(table_to_states(nbody_orb)) if len(nbody_orb) else ()
-        self._desigs = tuple(nbody_orb["desig"])
+        self._orbit_rows = nbody_orb.loc[:, ["desig", *_STATE_COLUMNS]].copy()
+        self._source_states_list = None
+        self._desigs = tuple(desigs)
+        self._desig_index = pd.Index(self._desigs)
         self._include_asteroids = include_asteroids
         self._suppress_errors = suppress_errors
         self._models = {
@@ -280,55 +332,53 @@ class CachedOrbPropagator:
             else kete.propagation.NonGravModel.new_comet(**parameters[desig])
             for desig in self._desigs
         }
-        select_cached_states(self._states, self._desigs, drop_spice_aliases=False)
-        digest = hashlib.sha256()
-        for state in sorted(self._states, key=lambda state: state.desig):
-            record = (
-                state.desig,
-                float(state.jd),
-                list(state.pos),
-                list(state.vel),
-                str(state.frame),
-                int(state.center_id),
-                parameters[state.desig],
-            )
-            digest.update(json.dumps(record, sort_keys=True).encode())
-            digest.update(b"\n")
+        order = np.argsort(desigs.to_numpy(dtype=str), kind="stable")
+        elements = nbody_orb.loc[:, list(_STATE_COLUMNS)].to_numpy(dtype=np.float64)
+        forces = sorted(
+            (desig, params)
+            for desig, params in zip(self._desigs, map(parameters.get, self._desigs))
+            if params is not None
+        )
         settings = (
-            _NBODY_CACHE_VERSION,
-            version("kete"),
+            _cache_code_digest(),
+            KETE_VERSION,
             include_asteroids,
             suppress_errors,
         )
+        digest = hashlib.sha256()
+        digest.update(json.dumps(desigs.to_numpy()[order].tolist()).encode())
+        digest.update(np.ascontiguousarray(elements[order]).tobytes())
+        digest.update(json.dumps(forces, sort_keys=True).encode())
         digest.update(json.dumps(settings).encode())
         self._fingerprint = digest.hexdigest()
+
+    def _source_states(self) -> list[kete.State]:
+        """Return the orbital-element states, converted on the first call."""
+        if self._source_states_list is None:
+            self._source_states_list = table_to_states(self._orbit_rows)
+        return self._source_states_list
 
     def load_cache(
         self, path: str | Path, *, jd: float | None = None, jd_tol: float = 1e-5
     ) -> kete.SimultaneousStates | None:
         """Load a compatible cache, optionally requiring a particular TDB JD.
 
-        With `jd=None`, accept its stored epoch for use as a warm start.
+        With `jd=None`, accept the cache at its stored epoch.
         Missing files, incompatible metadata, or invalid coverage/epoch return
         `None`. Permission and other I/O errors propagate.
 
         Each cached epoch must differ from `jd` by less than `jd_tol` days
-        (default `1e-5`). The tolerance must be finite and positive; with
-        `jd=None`, the requested-epoch check is skipped. Cached states retain
+        (default `1e-5`). With `jd=None`, the requested-epoch check is
+        skipped. Cached states retain
         their stored epoch. The footer-vs-state check keeps `1e-5` days.
         """
-        from .statevec import _check_jd_tol, select_cached_states
-
-        if jd is not None and not np.isfinite(jd):
-            raise ValueError("jd must be finite.")
-        # Outside the try below, which turns ValueError into a cache miss.
-        jd_tol = _check_jd_tol(jd_tol)
         path = Path(path)
         try:
             # Kete maps filesystem errors to ValueError. Check access with
             # Python first so permission failures remain visible to callers.
             with path.open("rb") as stream:
-                metadata = pq.read_metadata(stream).metadata or {}
+                source = pq.ParquetFile(stream)
+                metadata = source.schema_arrow.metadata or {}
                 if (
                     metadata.get(b"skyloc.nbody.fingerprint")
                     != self._fingerprint.encode()
@@ -337,30 +387,32 @@ class CachedOrbPropagator:
                 epoch = float(metadata.get(b"skyloc.nbody.jd", b"nan"))
                 if not np.isfinite(epoch):
                     return None
+                rows = source.read(columns=["desig", "jd"])
                 cached = kete.SimultaneousStates.load_parquet(str(path))
                 # Kete reopens the filename; reject a replacement that occurred
                 # between reading provenance and loading the states.
                 if not os.path.samestat(os.fstat(stream.fileno()), path.stat()):
                     return None
+            desigs = pd.Index(rows["desig"].cast(pa.string()).to_pylist())
+            if desigs.has_duplicates:
+                raise ValueError("Cached states contain duplicate designations.")
+            if (
+                len(desigs) != len(self._desig_index)
+                or not desigs.isin(self._desig_index).all()
+            ):
+                raise ValueError("Cached designations differ from the catalog.")
             # Integrity check: default tolerance, never the user's.
-            states = select_cached_states(
-                cached.states,
-                self._desigs,
-                drop_spice_aliases=False,
-                expected_jd=epoch,
-            )
-            if jd is not None:
-                select_cached_states(
-                    states,
-                    self._desigs,
-                    drop_spice_aliases=False,
-                    expected_jd=jd,
-                    jd_tol=jd_tol,
+            jds = rows["jd"].to_numpy()
+            if not (np.abs(jds - epoch) < 1e-5).all():
+                raise ValueError(f"Cached state epochs differ from JD {epoch}.")
+            if jd is not None and not (np.abs(jds - jd) < jd_tol).all():
+                raise ValueError(
+                    f"Cached epoch {epoch} is not within {jd_tol} of {jd}."
                 )
         except (FileNotFoundError, ValueError) as exc:
             logger.info("Ignoring cache %s: %s", path, exc)
             return None
-        return kete.SimultaneousStates(states)
+        return cached
 
     def propagate(
         self,
@@ -375,8 +427,8 @@ class CachedOrbPropagator:
 
         `initial_states` must cover the catalog exactly once and originate
         from this catalog's dynamics. Pass states returned by `load_cache`
-        or an earlier `propagate` call. Invalid explicit seeds raise.
-        With no seed, propagation starts from the orbital-element states.
+        or an earlier `propagate` call. Invalid `initial_states` raise.
+        Without `initial_states`, propagation starts from the orbital-element states.
 
         `overwrite=True` recomputes even if the output cache is compatible.
         `jd_tol` (days, finite and positive) is how far a cached epoch may
@@ -399,27 +451,28 @@ class CachedOrbPropagator:
         to add metadata without changing its column types or values. This
         costs one additional table read/write. Atomic replacement does not
         guarantee power-loss durability.
+
+        Raises
+        ------
+        RuntimeError
+            If every propagated state is NaN. Nothing is written and an
+            existing cache stays unchanged.
         """
-        from .statevec import _check_jd_tol, select_cached_states
+        from .statevec import select_cached_states
 
         jd = float(jd)
-        if not np.isfinite(jd):
-            raise ValueError("jd must be finite.")
-        jd_tol = _check_jd_tol(jd_tol)
-        states = (
-            list(self._states)
-            if initial_states is None
-            else select_cached_states(
+        if initial_states is not None:
+            initial_states = select_cached_states(
                 initial_states, self._desigs, drop_spice_aliases=False
             )
-        )
-        if not self._states:
+        if not self._desigs:
             return None
         if not overwrite:
             cached = self.load_cache(output, jd=jd, jd_tol=jd_tol)
             if cached is not None:
                 return cached
-        propagated = kete.propagate_n_body(
+        states = self._source_states() if initial_states is None else initial_states
+        propagated = propagate_n_body(
             states,
             jd=jd,
             include_asteroids=self._include_asteroids,
@@ -441,16 +494,50 @@ class CachedOrbPropagator:
             result.save_parquet(str(temporary))
             with pq.ParquetFile(temporary) as source:
                 table = source.read()
+            vectors = np.column_stack(
+                [table[c].to_numpy() for c in ("x", "y", "z", "vx", "vy", "vz")]
+            )
+            finite = np.isfinite(vectors).all(axis=1)
+            if not finite.any():
+                raise RuntimeError(
+                    f"All {table.num_rows} states are NaN after n-body propagation "
+                    f"to JD {jd}, so '{path}' was not written. Known causes: a JD "
+                    "outside the loaded SPICE planet kernels, or NaN input states."
+                )
+            if not finite.all():
+                logger.info(
+                    "%d of %d states are NaN after n-body propagation to JD %s.",
+                    int((~finite).sum()),
+                    table.num_rows,
+                    jd,
+                )
+                if logger.isEnabledFor(logging.DEBUG):
+                    failed = (
+                        table["desig"].cast(pa.string()).filter(pa.array(~finite))
+                    ).to_pylist()
+                    logger.debug("Designations with NaN states: %s", failed)
             table = table.replace_schema_metadata(
                 {
                     **(table.schema.metadata or {}),
                     b"skyloc.nbody.fingerprint": self._fingerprint.encode(),
                     b"skyloc.nbody.jd": str(jd).encode(),
+                    b"skyloc.version": _skyloc_version().encode(),
+                    b"kete.version": str(KETE_VERSION).encode(),
                 }
             )
             pq.write_table(table, temporary)
             temporary.replace(path)
         return result
+
+
+# JPL radial law for asteroids, g(r) = (1 au / r)**2.
+_ASTEROID_RADIAL_LAW = {"alpha": 1.0, "r_0": 1.0, "m": 2.0, "n": 0.0, "k": 0.0}
+
+# MPC comet designations: prefixed ("C/2025 A6"), numbered ("1P", "73P-B"),
+# or provisional with one half-month letter ("2025 A6", "1993 F2-P1").
+_COMET_DESIG = (
+    r"^(?:[PCDXI]/.+|\d+[PDI](?:-[A-Z]+\d*)?|-?\d{1,4} [A-Z]\d+(?:-[A-Z]+\d*)?)$"
+)
 
 
 def nongrav_parameters(
@@ -470,8 +557,12 @@ def nongrav_parameters(
     c_m: str = "m",
     c_n: str = "n",
     c_k: str = "k",
+    c_is_comet: str = "is_comet",
+    c_kind: str = "kind",
+    c_prefix: str = "prefix",
+    c_desig: str = "desig",
 ) -> list[dict[str, float] | None]:
-    """Normalize the comet acceleration parameters used to construct Kete models.
+    """Normalize the non-gravitational parameters used to construct Kete models.
 
     Parameters
     ----------
@@ -484,11 +575,43 @@ def nongrav_parameters(
     c_a1, c_a2, c_a3, c_dt : str, optional
         Source column names. A1/A2/A3 are in AU/day²; DT is in days.
     alpha, r_0, m, n, k : float or array-like, optional
-        Radial-law defaults. `r_0` is in AU; the other values are dimensionless.
-        Scalars fill missing entries; arrays replace the column and must align
-        with the full input table.
+        Radial-law defaults for comets. `r_0` is in AU; the other values are
+        dimensionless. A scalar fills missing entries of comet rows. An array
+        replaces the column for all rows and must align with the full input
+        table.
     c_alpha, c_r0, c_m, c_n, c_k : str, optional
-        Source column names for the radial-law parameters.
+        Source column names for the radial-law parameters. The columns read
+        from `orb` (those with a scalar default) must be all present or all
+        absent.
+    c_is_comet, c_kind, c_prefix, c_desig : str, optional
+        Columns that tell comets from asteroids, used in this order:
+
+        1. `c_is_comet`, boolean (written by `fetch_orb` with
+           ``kind2bools=True``, the default).
+        2. `c_kind`, the SBDB kind (``"a..."`` asteroid, ``"c..."`` comet).
+        3. `c_prefix`, the SBDB prefix (``C``, ``P``, ``D``, ``X``, ``I``
+           comet; ``A`` or missing asteroid).
+        4. `c_desig`, the MPC designation format, with a warning. Without
+           the prefix this is not exact: a comet with an asteroid-style
+           designation (C/2001 OG108 is stored as ``"2001 OG108"``) counts as
+           an asteroid, and an ``A/`` object (``"2017 U1"``) as a comet.
+
+        Asteroid rows get ``alpha=1, r_0=1, m=2, n=0, k=0``, so
+        ``g(r) = (1 au / r)**2``, the JPL law for asteroids.
+
+    Raises
+    ------
+    ValueError
+        If only some of the radial-law columns read from `orb` are present,
+        a selected row needs a scalar default but none of the four type
+        columns exists, or a selected row has a non-finite parameter.
+
+    Notes
+    -----
+    The column ``n`` of a JPL SBDB query table is the mean motion (deg/day),
+    not the exponent ``n`` of the radial law. `fetch_orb` renames it to
+    ``mean_motion``. A table saved by an older skyloc version still has it as
+    ``n`` without the other radial-law columns, so it raises `ValueError`.
 
     Returns
     -------
@@ -498,6 +621,17 @@ def nongrav_parameters(
     """
     # Broadcast parameters to match orb length if needed
     nobj = len(orb)
+
+    law = dict(zip([c_alpha, c_r0, c_m, c_n, c_k], [alpha, r_0, m, n, k]))
+    read = [col for col, val in law.items() if np.ndim(val) == 0]
+    present = [col for col in read if col in orb.columns]
+    if present and len(present) < len(read):
+        missing = [col for col in read if col not in orb.columns]
+        raise ValueError(
+            f"orb has radial-law columns {present} but not {missing}: give all "
+            "of them or none. In a JPL SBDB query table, 'n' is the mean motion "
+            "(deg/day), not the radial-law exponent; rename or drop it."
+        )
 
     if m_ng is None:
         force_columns = [c for c in (c_a1, c_a2, c_a3, c_dt) if c in orb.columns]
@@ -528,15 +662,62 @@ def nongrav_parameters(
         else:
             orb_ng[col] = 0.0
 
-    for col, val in zip(
-        [c_alpha, c_r0, c_m, c_n, c_k],
-        [alpha, r_0, m, n, k],
+    law_columns = [c_alpha, c_r0, c_m, c_n, c_k]
+    needs_default = np.zeros(len(orb_ng), dtype=bool)
+    for col, val in zip(law_columns, [alpha, r_0, m, n, k]):
+        if np.ndim(val) == 0:
+            needs_default |= (
+                orb_ng[col].isna().to_numpy() if col in orb_ng.columns else True
+            )
+    is_asteroid = np.zeros(len(orb_ng), dtype=bool)
+    if needs_default.any():
+        if c_is_comet in orb_ng.columns:
+            comet = orb_ng[c_is_comet].astype("boolean")
+            kind = comet.map({True: "c", False: "a"}).astype("string")
+        elif c_kind in orb_ng.columns:
+            kind = orb_ng[c_kind].astype("string").str.strip().str.lower().str[:1]
+        elif c_prefix in orb_ng.columns:
+            comet = orb_ng[c_prefix].astype("string").str.strip().isin(list("CPDXI"))
+            kind = comet.map({True: "c", False: "a"}).astype("string")
+        elif c_desig in orb_ng.columns:
+            comet = orb_ng[c_desig].astype("string").str.strip().str.match(_COMET_DESIG)
+            kind = comet.fillna(False).map({True: "c", False: "a"}).astype("string")
+            logger.warning(
+                "No %r, %r, or %r column: asteroid or comet is inferred from "
+                "the designation for %d rows. This can be wrong for comets with "
+                "asteroid-style designations and for A/ objects.",
+                c_is_comet,
+                c_kind,
+                c_prefix,
+                int(needs_default.sum()),
+            )
+        else:
+            raise ValueError(
+                "orb has non-gravitational terms without radial-law values, and "
+                f"no {c_is_comet!r}, {c_kind!r}, {c_prefix!r}, or {c_desig!r} "
+                "column to tell asteroids from comets."
+            )
+        unknown = needs_default & ~kind.isin(["a", "c"]).to_numpy(dtype=bool)
+        if unknown.any():
+            row = int(np.flatnonzero(m_ng)[np.argmax(unknown)])
+            raise ValueError(
+                f"Row {row} has non-gravitational terms but no radial-law "
+                "values, and its type column does not mark it as an asteroid "
+                "or a comet."
+            )
+        is_asteroid = (kind == "a").to_numpy(dtype=bool)
+
+    for col, val, asteroid_val in zip(
+        law_columns, [alpha, r_0, m, n, k], _ASTEROID_RADIAL_LAW.values()
     ):
         if np.ndim(val) == 0:
+            default = pd.Series(
+                np.where(is_asteroid, asteroid_val, val), index=orb_ng.index
+            )
             if col in orb_ng.columns:
-                orb_ng[col] = orb_ng[col].fillna(val)
+                orb_ng[col] = orb_ng[col].where(orb_ng[col].notna(), default)
             else:
-                orb_ng[col] = val
+                orb_ng[col] = default
             continue
 
         values = np.asarray(val)
@@ -615,8 +796,8 @@ def orb2state_propagate(
         A JD (TDB) to propagate the initial states to.
 
     include_asteroids : bool, optional
-        If this is `True`, the computation will include the largest 5 asteroids.
-        The asteroids are: Ceres, Pallas, Interamnia, Hygiea, and Vesta.
+        If this is `True`, the computation includes the masses of the major
+        asteroids: Ceres, Pallas, Vesta, Hygiea, and Interamnia.
         Default is `False`.
 
     non_gravs : list
@@ -629,8 +810,8 @@ def orb2state_propagate(
         state vectors, but propagation will continue. Default is `True`.
 
     output : str, optional
-        If provided, save the propagated states to a parquet file.
-        Default is `None`.
+        If provided, save the propagated states to a Parquet file with
+        `save_simstates`. Default is `None`.
 
     overwrite : bool, optional
         If `True`, re-do the calculation and overwrite the existing output file
@@ -646,10 +827,11 @@ def orb2state_propagate(
 
     """
     require_kete()
+    from .statevec import load_simstates, save_simstates
 
     if output is not None and Path(output).exists() and not overwrite:
         states = None
-        states0 = kete.SimultaneousStates.load_parquet(output)
+        states0 = load_simstates(output)
 
     else:
         # Convert to kete State object
@@ -661,7 +843,7 @@ def orb2state_propagate(
             states = table_to_states(orb)
             del orb["desig"]
 
-        states0 = kete.propagate_n_body(
+        states0 = propagate_n_body(
             states,
             jd=jd,
             include_asteroids=include_asteroids,
@@ -670,7 +852,7 @@ def orb2state_propagate(
         )
 
         if output is not None:
-            kete.SimultaneousStates(states0).save_parquet(str(output))
+            save_simstates(states0, output, overwrite=True)
 
     return states, states0
 
@@ -761,12 +943,11 @@ def calc_geometries(
             The solar elongation angles (Target-Observer-Sun) in degrees, in the
             range ``[0, 180]``.
         - elong_lead : np.ndarray
-            Boolean leading/trailing flag. For non-degenerate geometry,
-            ``True`` means that the target is at increasing observer-centered
-            ecliptic longitude from the Sun (leading), and ``False`` means
-            decreasing longitude (trailing). If the Sun and target are exactly
-            collinear in ecliptic longitude, the direction is undefined and
-            ``False`` is returned.
+            Boolean leading/trailing flag. ``True`` means that the target is
+            west of the Sun in RA as seen from the observer,
+            ``wrap180(RA_target - RA_sun) < 0`` (morning sky; the target rises
+            before the Sun). This matches the Horizons "/L" flag. ``False``
+            matches "/T".
         - lunar_elong : np.ndarray
             The lunar elongation angles (Target-Observer-Moon) in degrees, in
             the range ``[0, 180]``. Only if `do_lunar_elong` is `True`.
@@ -806,27 +987,37 @@ def calc_geometries(
 
     The ecliptic-to-equatorial rotation used for `sun_target_pa` is performed by
     `ecl2eq` (from `skyloc.keteutils.statevec`), which applies the IAU 1976
-    mean obliquity at J2000.0 (23.4392911 deg). This is numerically identical
-    to kete's ``Vector.as_equatorial`` method.
+    mean obliquity at J2000.0 (84381.448 arcsec), the value of SPICE's
+    ECLIPJ2000 frame.
 
     For `lunar_elong`, the Moon position is taken at the observer epoch minus
     the observer-Moon light time, the same light-time convention as the
     target states. Two light-time iterations leave a Moon position error of
     at most about 0.4 mm. Stellar aberration is not applied, as for the targets.
+
+    Kete computes the observer-to-target vector as the target's heliocentric
+    position at the emission time minus the observer's heliocentric position
+    at the observation time. The Sun moves around the solar-system barycenter
+    during the light travel time, and this motion is not included. The
+    resulting RA/Dec error is the Sun's barycentric velocity component
+    perpendicular to the line of sight, divided by c. It does not depend on
+    r_hel or r_obs. The Sun's barycentric speed is 8.5-16.1 m/s over 1900-2100
+    (DE440s), so the error is at most 11 mas. skyloc does not correct it.
     """
     require_kete()
     if pole is not None and spin is not None:
         raise ValueError("Specify at most one of pole or spin.")
 
-    # obs2objs = simulstates.obs_vecs
-
     _obs = simulstates.fov.observer
+    ecliptic = kete.Frames.Ecliptic
     if _obs.center_id != center:
         sun2obs_pos = _obs.change_center(center).pos
     else:
         sun2obs_pos = _obs.pos
 
-    # Convert observer position to numpy array (3,)
+    # Keep the same frame for all positions before dropping the frame metadata.
+    if sun2obs_pos.frame != ecliptic:
+        sun2obs_pos = sun2obs_pos.as_ecliptic
     sun2obs_xyz = np.array([sun2obs_pos[0], sun2obs_pos[1], sun2obs_pos[2]])
 
     n_states = len(simulstates.states)
@@ -836,7 +1027,7 @@ def calc_geometries(
 
     for i, _state in enumerate(simulstates):
         desigs.append(_state.desig)
-        state_jds[i] = _state.jd
+        state_jds[i] = jd2float(_state.jd)
         # heliocentric position
         if _state.center_id != center:
             # Generally _state is relative to the Sun by kete, so it will be
@@ -844,6 +1035,8 @@ def calc_geometries(
             _pos = _state.change_center(center).pos
         else:
             _pos = _state.pos
+        if _pos.frame != ecliptic:
+            _pos = _pos.as_ecliptic
         sun2obj_xyz[i, 0] = _pos[0]
         sun2obj_xyz[i, 1] = _pos[1]
         sun2obj_xyz[i, 2] = _pos[2]
@@ -895,7 +1088,7 @@ def calc_geometries(
     # (ecliptic, AU).
     obs2moon_xyz = None
     if do_lunar_elong:
-        obs2moon_xyz = _obs2moon_light_time(_obs.jd, sun2obs_xyz, center, _obs.frame)
+        obs2moon_xyz = _obs2moon_light_time(_obs.jd, sun2obs_xyz, center, ecliptic)
     core = observer_geometry(
         obs2obj_xyz,
         sun2obj_xyz,
@@ -905,12 +1098,14 @@ def calc_geometries(
         obs2moon=obs2moon_xyz,
     )
 
-    # Identify the leading side using the ecliptic-frame z component of
-    # (observer-to-Sun) x (observer-to-target). Positive is increasing
-    # observer-centered ecliptic longitude from Sun to target.
-    cross_z = sun2obs_xyz[1] * obs2obj_xyz[:, 0] - sun2obs_xyz[0] * obs2obj_xyz[:, 1]
+    # Leading means west of the Sun in RA, as Horizons "/L" (measured: Horizons
+    # follows RA, not ecliptic longitude, for a target at high latitude).
+    obs2obj_eq = ecl2eq(obs2obj_xyz)
+    obs2sun_eq = ecl2eq(-sun2obs_xyz)
+    ra_obj = np.rad2deg(np.arctan2(obs2obj_eq[:, 1], obs2obj_eq[:, 0]))
+    ra_sun = np.rad2deg(np.arctan2(obs2sun_eq[1], obs2sun_eq[0]))
     geoms["elong"] = core["elong"]
-    geoms["elong_lead"] = cross_z > 0.0
+    geoms["elong_lead"] = wrap180(ra_obj - ra_sun) < 0.0
     if do_lunar_elong:
         geoms["lunar_elong"] = core["lunar_elong"]
 
@@ -996,133 +1191,3 @@ def calc_geometries(
         geoms["sun_target_pa"] = np.rad2deg(np.arctan2(v_east, v_north))
 
     return geoms
-
-
-def horizonscov2elems(obj, n_samples=1000, seed=None):
-    """Generate samples from a covariance matrix for HorizonsProperties
-
-    Parameters
-    ----------
-    obj : `~kete.HorizonsProperties`
-        The HorizonsProperties object to sample from.
-
-    n_samples : int, optional
-        The number of samples to generate. Default is 1000.
-
-    seed : int, optional
-        The random seed for reproducibility. Default is None.
-
-    Notes
-    -----
-    kete only returns `state` while some may want just the elements.
-    """
-    pass
-
-
-'''
-Deprecated - left for reference
-I didn't know there was ra_dec_with_rates in the SimultaneousStates class.
-
-def calc_skymotion(simulstates, jd_mid, observer_pos=None, dt_sec=60):
-    """Calculate apparent angular rate of the target in the plane-of-sky.
-
-    Parameters
-    ----------
-    simulstates : `~kete.SimultaneousStates`
-        The simultaneous states of the objects.
-
-    jd_mid : float
-        The TDB time of the mid-point of the observation in JD.
-
-    observer_pos : `~kete.Vector`, optional
-        The position of the observer in au, to be used in
-        `~kete.propagate_two_body`. If this is provided then the estimated
-        states will be returned as a result of light propagation delay.
-
-    dt_sec : float, optional
-        The time step in seconds. Motion will be calculated based on the
-        difference between the two states at `jd_mid - dt_sec/2` and
-        `jd_mid + dt_sec/2`. Default is 60 seconds.
-    """
-    _dt = dt_sec / 2 / 86400  # convert to days
-    sta1 = kete.propagate_two_body(simulstates, jd_mid - _dt, observer_pos=observer_pos)
-    sta2 = kete.propagate_two_body(simulstates, jd_mid + _dt, observer_pos=observer_pos)
-
-    sky_motion = []
-    sky_motion_pa = []
-
-    for sta1_, sta2_ in zip(sta1, sta2):
-        # apparent angular rate of the target in the plane-of-sky
-        # Interestingly,
-        #    erfa.pap(sta1_eq.pos, sta2_eq.pos): 3.0 us
-        #    erfa.pas(np.deg2rad(sta1_eq.pos.ra), np.deg2rad(sta1_eq.pos.dec),
-        #             np.deg2rad(sta2_eq.pos.ra), np.deg2rad(sta2_eq.pos.dec)): 1.9 us
-        # Almost identical for sepp VS seps.
-        # This is likely because pyERFA wrapper uses higher-level tricks for sepp/pap,
-        # similar to astropy skycoord. Thus, better avoid them.
-        sta1_eq = sta1_.as_equatorial.pos
-        sta2_eq = sta2_.as_equatorial.pos
-
-
-    geoms = dict(desig=[], alpha=[], r_hel=[], r_obs=[], ra=[], dec=[],
-                 hel_ecl_lon=[], hel_ecl_lat=[], obs_ecl_lon=[], obs_ecl_lat=[])
-
-    # _eq: equatorial; otherwise, ecliptic.
-    sun2obj_poss = []
-    # sun2obj_eq_poss = []
-    sun2obj_eq_vels = []
-    obs2obj_poss = []
-    obs2obj_eq_poss = []
-    obs2obj_eq_vels = []
-
-    for _state in simulstates:
-        geoms["desig"].append(_state.desig)
-
-        # heliocentric position
-        if _state.center_id != center:
-            sun2obj_state = _state.change_center(center).as_ecliptic
-        else:
-            sun2obj_state = _state.as_ecliptic
-
-        sun2obj_poss.append(sun2obj_state.pos)
-        # sun2obj_eq_poss.append(sun2obj_state.pos.as_equatorial)
-        sun2obj_eq_vels.append(sun2obj_state.vel.as_equatorial)
-
-        obs2obj_pos = sun2obj_state.pos - sun2obs_state.pos
-        obs2obj_vel = sun2obj_state.vel - sun2obs_state.vel
-
-        obs2obj_poss.append(obs2obj_pos)
-        obs2obj_eq_poss.append(obs2obj_pos.as_equatorial)
-        obs2obj_eq_vels.append(obs2obj_vel.as_equatorial)
-
-    # kete Vector can easily be converted to numpy arrays:
-    # sun2obj_poss = np.atleast_2d(sun2obj_poss)
-    # # sun2obj_eq_poss = np.atleast_2d(sun2obj_eq_poss)
-    # sun2obj_eq_vels = np.atleast_2d(sun2obj_eq_vels)
-    # obs2obj_poss = np.atleast_2d(obs2obj_poss)
-    obs2obj_eq_poss = np.atleast_2d(obs2obj_eq_poss)
-    obs2obj_eq_vels = np.atleast_2d(obs2obj_eq_vels)
-
-    # r_hels = np.linalg.norm(sun2obj_poss, axis=1)
-    r_obss = np.linalg.norm(obs2obj_poss, axis=1)
-    # Phase angle alpha
-    # alphas = np.rad2deg(np.arccos(
-        # np.sum(sun2obj_poss*obs2obj_poss, axis=1) / (r_hels * r_obss)
-    # ))
-    # hel_ecl_lons = np.rad2deg(np.arctan2(sun2obj_poss[:, 1], sun2obj_poss[:, 0])) % 360
-    # hel_ecl_lats = np.rad2deg(np.arcsin(sun2obj_poss[:, 2] / r_hels))
-    # obs_ecl_lons = np.rad2deg(np.arctan2(obs2obj_poss[:, 1], obs2obj_poss[:, 0])) % 360
-    # obs_ecl_lats = np.rad2deg(np.arcsin(obs2obj_poss[:, 2] / r_obss))
-    # RA/Dec
-    ra = np.rad2deg(np.arctan2(obs2obj_eq_poss[:, 1], obs2obj_eq_poss[:, 0])) % 360
-    dec = np.rad2deg(np.arcsin(obs2obj_eq_poss[:, 2] / r_obss))
-    # RA/Dec rates
-
-
-    # print(hel_ecl_lons[0], hel_ecl_lats[0], obs_ecl_lons[0], obs_ecl_lats[0])
-    # print(ra[0], dec[0])
-    # print(ra)
-    # print(dec)
-    return
-
-'''

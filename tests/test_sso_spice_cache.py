@@ -39,7 +39,7 @@ def _nan_state(desig: str, jd: float) -> kete.State:
 
 
 def _five_major_orbits(sample_orb_vesta: pd.DataFrame) -> pd.DataFrame:
-    """Make valid orbit rows for all five kete-loaded asteroids."""
+    """Make valid orbit rows for all major asteroids."""
     row = sample_orb_vesta.iloc[0].to_dict()
     rows = []
     for desig, physics in KETE_ASTEROIDS_PHYSICS.items():
@@ -62,13 +62,13 @@ def _all_sky_fov(jd: float) -> kete.fov.ConeFOV:
 def test_constructor_filters_legacy_cache_to_nbody_orbit(
     sample_orb_asteroid, sample_fov, sample_jd_tdb, sample_orb_vesta
 ) -> None:
-    """Constructor cache loading drops five major and stale second-pass states."""
+    """Constructor cache loading drops the major asteroids and objects not in orb."""
     orb = pd.concat([sample_orb_vesta, sample_orb_asteroid], ignore_index=True)
     states = kete.SimultaneousStates(
         [
             *(_nan_state(desig, sample_jd_tdb) for desig in KETE_ASTEROIDS_PHYSICS),
             _state("15 Eunomia", sample_jd_tdb),
-            _state("second-pass-only", sample_jd_tdb),
+            _state("not-in-orb", sample_jd_tdb),
         ]
     )
 
@@ -91,7 +91,7 @@ def test_output_cache_accepts_partial_selected_orbit_coverage(
     kete.SimultaneousStates(
         [
             _state("15 Eunomia", sample_jd_tdb),
-            _state("second-pass-only", sample_jd_tdb),
+            _state("not-in-orb", sample_jd_tdb),
         ]
     ).save_parquet(str(cache_path))
 

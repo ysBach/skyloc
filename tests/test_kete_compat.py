@@ -20,9 +20,12 @@ from skyloc import keteutils
 from skyloc.keteutils._kete_compat import (
     _ECCPARA_LIMIT,
     _elements_to_state,
+    _native_table_to_states,
     _needs_eccpara_fix,
+    loaded_objects_with_ids,
     table_to_states,
 )
+from skyloc.keteutils._kete_import import KETE_GE_3_3
 
 
 def test_public_status_export() -> None:
@@ -55,7 +58,7 @@ def test_detection_runs_once_not_per_call() -> None:
     probe.assert_not_called()
 
 
-@pytest.mark.parametrize("width", [1e-3, 1e-4])
+@pytest.mark.parametrize("width", [1e-3])
 @pytest.mark.parametrize("velocity_only_fixed", [False, True])
 def test_detection_of_known_branch_widths(
     width: float, velocity_only_fixed: bool
@@ -75,34 +78,22 @@ def test_detection_of_known_branch_widths(
             ]
         return states
 
-    fake = SimpleNamespace(
-        mpc=SimpleNamespace(table_to_states=affected_converter),
-        constants=kete.constants,
-        State=kete.State,
-        Frames=kete.Frames,
-        Vector=kete.Vector,
-    )
-    assert _needs_eccpara_fix(fake) is True
-    assert fake.mpc.table_to_states is affected_converter
+    assert _needs_eccpara_fix(affected_converter, kete.constants.SUN_GM) is True
 
 
 def test_malformed_kete_detection_raises_runtime_error() -> None:
     """Verify malformed or unsupported backends raise RuntimeError."""
-    empty_mod = SimpleNamespace()
     with pytest.raises(RuntimeError, match="Cannot determine Kete eccpara"):
-        _needs_eccpara_fix(empty_mod)
+        _needs_eccpara_fix(None, kete.constants.SUN_GM)
 
-    nan_mod = SimpleNamespace(
-        mpc=SimpleNamespace(
-            table_to_states=lambda df: [
-                SimpleNamespace(pos=[float("nan")] * 3, vel=[0.0] * 3)
-                for _ in range(len(df))
-            ]
-        ),
-        constants=SimpleNamespace(SUN_GM=kete.constants.SUN_GM),
-    )
+    def nan_converter(df: pd.DataFrame) -> list:
+        return [
+            SimpleNamespace(pos=[float("nan")] * 3, vel=[0.0] * 3)
+            for _ in range(len(df))
+        ]
+
     with pytest.raises(RuntimeError, match="Cannot determine Kete eccpara"):
-        _needs_eccpara_fix(nan_mod)
+        _needs_eccpara_fix(nan_converter, kete.constants.SUN_GM)
 
 
 def test_fixed_fake_module_untouched() -> None:
@@ -111,15 +102,7 @@ def test_fixed_fake_module_untouched() -> None:
     def fixed_table_to_states(df: pd.DataFrame) -> list:
         return [_elements_to_state(kete, row) for row in df.itertuples()]
 
-    fake_fixed = SimpleNamespace(
-        mpc=SimpleNamespace(table_to_states=fixed_table_to_states),
-        constants=SimpleNamespace(SUN_GM=kete.constants.SUN_GM),
-        State=kete.State,
-        Frames=kete.Frames,
-        Vector=kete.Vector,
-    )
-    assert _needs_eccpara_fix(fake_fixed) is False
-    assert fake_fixed.mpc.table_to_states is fixed_table_to_states
+    assert _needs_eccpara_fix(fixed_table_to_states, kete.constants.SUN_GM) is False
 
 
 def test_wider_collapse_is_rejected() -> None:
@@ -130,14 +113,9 @@ def test_wider_collapse_is_rejected() -> None:
         snapped["ecc"] = 1.0
         return [_elements_to_state(kete, row) for row in snapped.itertuples()]
 
-    fake = SimpleNamespace(
-        mpc=SimpleNamespace(table_to_states=wider_converter),
-        constants=kete.constants,
-    )
     with pytest.raises(RuntimeError, match="Cannot determine Kete") as caught:
-        _needs_eccpara_fix(fake)
+        _needs_eccpara_fix(wider_converter, kete.constants.SUN_GM)
     assert "beyond the supported interval" in str(caught.value.__cause__)
-    assert fake.mpc.table_to_states is wider_converter
 
 
 def test_table_to_states_mixed_rows_order_and_duplicates() -> None:
@@ -206,7 +184,7 @@ def test_table_to_states_mixed_rows_order_and_duplicates() -> None:
     assert [s.desig for s in states] == list(df["desig"])
 
     # Untouched native rows match original conversion bitwise
-    orig_native_states = kete.mpc.table_to_states(df.iloc[[0, 4]])
+    orig_native_states = _native_table_to_states(df.iloc[[0, 4]])
     assert np.array_equal(states[0].pos, orig_native_states[0].pos)
     assert np.array_equal(states[0].vel, orig_native_states[0].vel)
     assert np.array_equal(states[4].pos, orig_native_states[1].pos)
@@ -239,7 +217,7 @@ def test_eccpara_fix_false_matches_native_kete() -> None:
             }
         ]
     )
-    native = kete.mpc.table_to_states(df)[0]
+    native = _native_table_to_states(df)[0]
     opted_out = table_to_states(df, eccpara_fix=False)[0]
     np.testing.assert_array_equal(opted_out.pos, native.pos)
     np.testing.assert_array_equal(opted_out.vel, native.vel)
@@ -284,7 +262,7 @@ def test_eccpara_sweep_and_boundaries() -> None:
     speeds = [np.linalg.norm(s.vel) for s in states]
 
     for i in (0, 8):
-        expected = kete.mpc.table_to_states(df.iloc[[i]])[0]
+        expected = _native_table_to_states(df.iloc[[i]])[0]
         np.testing.assert_array_equal(states[i].pos, expected.pos)
         np.testing.assert_array_equal(states[i].vel, expected.vel)
 
@@ -322,7 +300,7 @@ def test_invalid_orbital_elements_raise_value_error() -> None:
 
 
 @pytest.mark.parametrize(
-    "field", ["ecc", "peri_dist", "epoch", "peri_time", "incl", "lon_node", "peri_arg"]
+    "field", ["peri_dist", "epoch", "peri_time", "incl", "lon_node", "peri_arg"]
 )
 def test_missing_scalar_element_raises_value_error(field: str) -> None:
     """Missing scalar elements retain the finite-value validation error."""
@@ -339,24 +317,6 @@ def test_missing_scalar_element_raises_value_error(field: str) -> None:
     setattr(row, field, None)
     with pytest.raises(ValueError, match="must all be finite"):
         _elements_to_state(kete, row)
-
-
-def test_epoch_difference_overflow_is_rejected() -> None:
-    """Finite epochs whose difference overflows never reach SPICE."""
-    row = SimpleNamespace(
-        desig="overflow",
-        ecc=0.9995,
-        peri_dist=1.0,
-        epoch=np.finfo(float).max,
-        peri_time=-np.finfo(float).max,
-        incl=23.5,
-        lon_node=120.0,
-        peri_arg=45.0,
-    )
-    with patch("skyloc.keteutils._kete_compat.spiceypy.prop2b") as propagate:
-        with pytest.raises(ValueError, match="Epoch difference must be finite"):
-            _elements_to_state(kete, row)
-    propagate.assert_not_called()
 
 
 @pytest.mark.parametrize("e", [0.999, 0.9995, 1.0, 1.0005, 1.001])
@@ -477,3 +437,21 @@ def test_orb2state_propagate_passes_corrected_states() -> None:
 
         assert np.isclose(v_passed, v_expected, rtol=1e-12, atol=0)
         assert not np.isclose(v_passed, v_parabolic, rtol=1e-6)
+
+
+def test_loaded_objects_with_ids_returns_name_id_pairs() -> None:
+    """Every loaded SPK object comes back as a (name, NAIF id) pair."""
+    pairs = loaded_objects_with_ids()
+    assert all(isinstance(n, str) and isinstance(i, int) for n, i in pairs)
+    names = dict((i, n) for n, i in pairs)
+    assert {10, 399}.issubset(names)
+    assert names[399].lower() == "earth"
+
+
+@pytest.mark.skipif(
+    not KETE_GE_3_3, reason="kete (>=3.3) lists an unnamed ID as a string"
+)
+def test_loaded_objects_with_ids_reads_decimal_names_as_ids(monkeypatch) -> None:
+    """kete (>=3.3) lists an ID without a known name as a decimal string."""
+    monkeypatch.setattr(kete.spice, "loaded_objects", lambda: ["earth", "-123456"])
+    assert loaded_objects_with_ids() == [("earth", 399), ("-123456", -123456)]

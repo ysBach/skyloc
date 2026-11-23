@@ -2,7 +2,6 @@
 
 import logging
 from copy import deepcopy
-from functools import lru_cache
 from warnings import warn
 
 import numpy as np
@@ -19,18 +18,6 @@ __all__ = [
     "cols2bools_sbdb",
     "sanitize_sbdb",
 ]
-
-
-@lru_cache()
-def _query_cached(base_url, params_tuple):
-    """Query with caching."""
-    res = requests.get(base_url, params=dict(params_tuple), timeout=240)
-    res.raise_for_status()
-
-    # if not res.ok:
-    #     raise ValueError(f"Query failed: {res.text}")
-
-    return res.json()
 
 
 class SBDBQuery:
@@ -314,7 +301,9 @@ class SBDBQuery:
         logger.debug("URL: %s", self.base_url)
         logger.debug("Params: %s", self._params)
 
-        data = _query_cached(self.base_url, tuple(sorted(self._params.items())))
+        res = requests.get(self.base_url, params=self._params, timeout=240)
+        res.raise_for_status()
+        data = res.json()
 
         if (ver := data["signature"]["version"]) != "1.0":
             warn(f"Only ver 1.0 is guaranteed but got {ver}")

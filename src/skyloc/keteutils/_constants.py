@@ -3,12 +3,14 @@
 Attributes
 ----------
 KETE_ASTEROIDS_PHYSICS : dict
-    Physical and SPICE data for the 5 large asteroids that kete uses as
-    perturbers (Ceres, Pallas, Vesta, Hygiea, Interamnia).  Keys are
+    Physical and SPICE data for the major asteroids: the 5 asteroids whose
+    masses kete uses as perturbers (Ceres, Pallas, Vesta, Hygiea,
+    Interamnia).  Keys are
     SBDB number strings; values contain ``name``, ``spkid``, ``H``,
     ``G``, ``diameter`` (km), and ``p_V`` (geometric albedo).
 KETE_PLANETS : dict
-    NAIF SPICE IDs and barycenter codes for the nine classical planets.
+    Default SPICE target ID (``spice_target``) of each of the nine classical
+    planets.
 """
 
 # SBDB, as of 2025 Jun
@@ -55,16 +57,17 @@ KETE_ASTEROIDS_PHYSICS = {
     },
 }
 
-# Default planets for SPICE ephemerides (NAIF IDs and names)
-# These are typically available in standard SPICE kernels
+# Default SPICE targets of the planets. The loaded planet kernels have Mercury,
+# Venus, and Earth (199, 299, 399), but only the barycenters (4-9) of Mars to
+# Pluto.
 KETE_PLANETS = {
-    "mercury": {"spkid": 199, "barycenter": 1},
-    "venus": {"spkid": 299, "barycenter": 2},
-    "earth": {"spkid": 399, "barycenter": 3},
-    "mars": {"spkid": 499, "barycenter": 4},
-    "jupiter": {"spkid": 599, "barycenter": 5},
-    "saturn": {"spkid": 699, "barycenter": 6},
-    "uranus": {"spkid": 799, "barycenter": 7},
-    "neptune": {"spkid": 899, "barycenter": 8},
-    "pluto": {"spkid": 999, "barycenter": 9},
+    "mercury": {"spice_target": "199"},
+    "venus": {"spice_target": "299"},
+    "earth": {"spice_target": "399"},
+    "mars": {"spice_target": "4"},
+    "jupiter": {"spice_target": "5"},
+    "saturn": {"spice_target": "6"},
+    "uranus": {"spice_target": "7"},
+    "neptune": {"spice_target": "8"},
+    "pluto": {"spice_target": "9"},
 }

@@ -1,13 +1,22 @@
 """Tests for kete-backed propagation and ephemeris restoration."""
 
+import logging
+
+import kete
 import numpy as np
 import pandas as pd
 import pytest
 
-import kete
-
 from skyloc.core import calc_ephems
-from skyloc.keteutils.propagate import calc_geometries, make_nongravs_models
+from skyloc.keteutils._kete_compat import propagate_n_body
+from skyloc.keteutils._kete_import import KETE_GE_3_3
+from skyloc.configs import KETE_SBDB2KETECOLS
+from skyloc.geometry import ecl2eq, wrap180
+from skyloc.keteutils.propagate import (
+    calc_geometries,
+    make_nongravs_models,
+    nongrav_parameters,
+)
 from tests.ephemeris_reference import (
     DIST_ATOL_AU,
     QUERY_ANGLE_ATOL_DEG,
@@ -99,6 +108,7 @@ class TestMakeNonGravModels:
         monkeypatch.setattr(kete.propagation.NonGravModel, "new_comet", fake_new_comet)
         orb = pd.DataFrame(
             {
+                "is_comet": [True, True, True, True],
                 "A1": [1.0, 0.0, 3.0, 0.0],
                 "A2": [0.0, 0.0, 0.0, 0.0],
                 "A3": [0.0, 0.0, 0.0, 0.0],
@@ -149,6 +159,7 @@ class TestMakeNonGravModels:
         """Array defaults must provide one value for every original orbit row."""
         orb = pd.DataFrame(
             {
+                "is_comet": [True, True, True],
                 "A1": [1.0, 0.0, 3.0],
                 "A2": [0.0, 0.0, 0.0],
                 "A3": [0.0, 0.0, 0.0],
@@ -158,6 +169,96 @@ class TestMakeNonGravModels:
 
         with pytest.raises(ValueError, match="alpha.*length.*3"):
             make_nongravs_models(orb, alpha=[1.0, 2.0])
+
+    def test_sbdb_mean_motion_is_not_read_as_radial_law_n(self):
+        """SBDB mean motion never becomes the radial-law exponent n."""
+        comet = {"is_comet": True, "A1": 1e-8, "A2": 1e-9, "A3": 0.0, "DT": 0.0}
+
+        # An SBDB table saved before the rename has the mean motion as "n".
+        with pytest.raises(ValueError, match="mean motion"):
+            nongrav_parameters(pd.DataFrame([{**comet, "n": 0.119}]))
+
+        # fetch_orb now names it "mean_motion", so the default n is used.
+        renamed = pd.DataFrame([{**comet, "mean_motion": 0.119}])
+        assert nongrav_parameters(renamed)[0]["n"] == 5.093
+        assert KETE_SBDB2KETECOLS["n"] == "mean_motion"
+
+    def test_asteroid_rows_default_to_inverse_square_law(self):
+        """Asteroids get g(r) = (1 au / r)**2 unless the table gives values."""
+        orb = pd.DataFrame(
+            {
+                "desig": ["C/2025 A6", "457175", "1999 RQ36"],
+                "is_comet": [True, False, False],
+                "A2": [1e-9, 1e-14, 1e-14],
+                "alpha": [np.nan, np.nan, 0.5],
+                "r_0": np.nan,
+                "m": np.nan,
+                "n": np.nan,
+                "k": np.nan,
+            }
+        )
+        comet, asteroid, given = nongrav_parameters(orb)
+        law = ["alpha", "r_0", "m", "n", "k"]
+        assert [comet[c] for c in law] == [0.1112620426, 2.808, 2.15, 5.093, 4.6142]
+        assert [asteroid[c] for c in law] == [1.0, 1.0, 2.0, 0.0, 0.0]
+        assert [given[c] for c in law] == [0.5, 1.0, 2.0, 0.0, 0.0]
+
+    def test_sbdb_kind_selects_law_when_is_comet_is_absent(self):
+        orb = pd.DataFrame({"desig": ["c", "a"], "kind": ["cu", "an"], "A2": 1e-9})
+        comet, asteroid = nongrav_parameters(orb)
+        assert (comet["r_0"], asteroid["r_0"]) == (2.808, 1.0)
+
+    def test_prefix_selects_law_when_kind_columns_are_absent(self):
+        orb = pd.DataFrame(
+            {"desig": ["2001 OG108", "2017 U1"], "prefix": ["C", "A"], "A2": 1e-9}
+        )
+        comet, asteroid = nongrav_parameters(orb)
+        assert (comet["r_0"], asteroid["r_0"]) == (2.808, 1.0)
+
+    def test_designation_selects_law_as_last_resort(self, caplog):
+        desigs = ["C/2025 A6", "73P-B", "1993 F2-P1", "433", "2000 SN17", "2040 P-L"]
+        orb = pd.DataFrame({"desig": desigs, "A2": 1e-9})
+        with caplog.at_level(logging.WARNING):
+            parameters = nongrav_parameters(orb)
+        assert [p["r_0"] for p in parameters] == [2.808] * 3 + [1.0] * 3
+        assert "inferred from the designation for 6 rows" in caplog.text
+
+    def test_no_type_column_raises(self):
+        with pytest.raises(ValueError, match="tell asteroids from comets"):
+            nongrav_parameters(pd.DataFrame({"A2": [1e-9]}))
+
+
+class TestPropagateOutsideKernels:
+    """Epochs outside the loaded planet kernels give NaN states on both versions."""
+
+    @staticmethod
+    def _state(desig, jd):
+        return kete.State(
+            desig=desig,
+            jd=jd,
+            pos=kete.Vector([1.5, 0.2, 0.1], frame=kete.Frames.Ecliptic),
+            vel=kete.Vector([0.0, 0.015, 0.0], frame=kete.Frames.Ecliptic),
+            center_id=10,
+        )
+
+    def test_old_epoch_is_nan_and_logged(self, caplog):
+        states = [self._state("old", 1809031.5), self._state("new", 2460000.5)]
+        with caplog.at_level(logging.ERROR):
+            old, new = propagate_n_body(states, jd=2460100.5)
+        assert old.desig == "old" and np.isnan(list(old.pos)).all()
+        assert new.desig == "new" and np.isfinite(list(new.pos)).all()
+        assert "1 of 2 states have epochs outside" in caplog.text
+        assert "['old']" in caplog.text
+
+    def test_old_epoch_raises_without_suppression(self):
+        with pytest.raises(ValueError, match="outside the loaded SPICE"):
+            propagate_n_body(
+                [self._state("old", 1809031.5)], jd=2460100.5, suppress_errors=False
+            )
+
+    def test_target_outside_kernels_raises(self):
+        with pytest.raises(ValueError, match="Target JD"):
+            propagate_n_body([self._state("new", 2460000.5)], jd=1809031.5)
 
 
 def _state_from_reference(utc_iso, target_key, desig=None):
@@ -175,42 +276,94 @@ def _ephemerides_from_reference_vectors(utc_iso):
     """Calculate light-delay-aware ephemerides from hard-coded Horizons vectors."""
     rows = {}
 
-    sun_fov = _wide_fov(_sun_observer(_to_tdb_jd(utc_iso)))
-    earth_state = _state_from_reference(utc_iso, "earth", desig="earth")
-    earth_ss0 = kete.SimultaneousStates([earth_state], fov=sun_fov)
-    earth_ss = kete.fov.fov_state_check(earth_ss0, [sun_fov], dt_limit=3.0)[0]
-    eph, _ = calc_ephems(
-        SMALL_BODY_ORBITS,
-        [earth_ss],
-        output=None,
-        sort_by=None,
-        add_jds=True,
-        compact=False,
-    )
-    rows["earth"] = eph.iloc[0]
-
-    observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
-    geo_fov = _wide_fov(observer_state)
-    states = [
-        _state_from_reference(utc_iso, key)
-        for key in ("4", "15", "433", "C/2025 A6", "saturn_barycenter")
-    ]
-    geo_ss0 = kete.SimultaneousStates(states, fov=geo_fov)
-    geo_ss = kete.fov.fov_state_check(geo_ss0, [geo_fov], dt_limit=3.0)[0]
-    eph, _ = calc_ephems(
-        SMALL_BODY_ORBITS,
-        [geo_ss],
-        output=None,
-        sort_by=None,
-        add_jds=True,
-        compact=False,
-    )
-
-    for _, row in eph.iterrows():
-        key = (
-            "saturn_barycenter" if row["desig"] == "saturn barycenter" else row["desig"]
+    if KETE_GE_3_3:
+        sun_obs = _sun_observer(_to_tdb_jd(utc_iso))
+        sun_fov = kete.fov.OmniDirectionalFOV(observer=sun_obs)
+        earth_ss = kete.fov.fov_spice_check(["399"], [sun_fov])[0]
+        eph, _ = calc_ephems(
+            SMALL_BODY_ORBITS,
+            [earth_ss],
+            output=None,
+            sort_by=None,
+            add_jds=True,
+            compact=False,
         )
-        rows[key] = row
+        rows["earth"] = eph.iloc[0]
+
+        observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
+        geo_fov_omni = kete.fov.OmniDirectionalFOV(observer=observer_state)
+        saturn_ss = kete.fov.fov_spice_check(["6"], [geo_fov_omni])[0]
+        eph, _ = calc_ephems(
+            SMALL_BODY_ORBITS,
+            [saturn_ss],
+            output=None,
+            sort_by=None,
+            add_jds=True,
+            compact=False,
+        )
+        rows["saturn_barycenter"] = eph.iloc[0]
+
+        geo_fov = _wide_fov(observer_state)
+        states = [
+            _state_from_reference(utc_iso, key)
+            for key in ("4", "15", "433", "C/2025 A6")
+        ]
+        geo_ss0 = kete.SimultaneousStates(states, fov=geo_fov)
+        geo_ss = kete.fov.fov_state_check(geo_ss0, [geo_fov])[0]
+        eph, _ = calc_ephems(
+            SMALL_BODY_ORBITS,
+            [geo_ss],
+            output=None,
+            sort_by=None,
+            add_jds=True,
+            compact=False,
+        )
+        for _, row in eph.iterrows():
+            key = (
+                "saturn_barycenter"
+                if row["desig"] == "saturn barycenter"
+                else row["desig"]
+            )
+            rows[key] = row
+    else:
+        sun_fov = _wide_fov(_sun_observer(_to_tdb_jd(utc_iso)))
+        earth_state = _state_from_reference(utc_iso, "earth", desig="earth")
+        earth_ss0 = kete.SimultaneousStates([earth_state], fov=sun_fov)
+        earth_ss = kete.fov.fov_state_check(earth_ss0, [sun_fov], dt_limit=3.0)[0]
+        eph, _ = calc_ephems(
+            SMALL_BODY_ORBITS,
+            [earth_ss],
+            output=None,
+            sort_by=None,
+            add_jds=True,
+            compact=False,
+        )
+        rows["earth"] = eph.iloc[0]
+
+        observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
+        geo_fov = _wide_fov(observer_state)
+        states = [
+            _state_from_reference(utc_iso, key)
+            for key in ("4", "15", "433", "C/2025 A6", "saturn_barycenter")
+        ]
+        geo_ss0 = kete.SimultaneousStates(states, fov=geo_fov)
+        geo_ss = kete.fov.fov_state_check(geo_ss0, [geo_fov], dt_limit=3.0)[0]
+        eph, _ = calc_ephems(
+            SMALL_BODY_ORBITS,
+            [geo_ss],
+            output=None,
+            sort_by=None,
+            add_jds=True,
+            compact=False,
+        )
+
+        for _, row in eph.iterrows():
+            key = (
+                "saturn_barycenter"
+                if row["desig"] == "saturn barycenter"
+                else row["desig"]
+            )
+            rows[key] = row
 
     return rows
 
@@ -271,10 +424,10 @@ class TestReferenceVectorEphemerisRestoration:
                 )
 
     @pytest.mark.xfail(
+        raises=AssertionError,
         reason=(
-            "Kete fov_state_check uses two-body propagation for the final "
-            "light-time correction from an observation-epoch vector; C/2025 A6 "
-            "retains a 0.01-0.03 arcsec residual against Horizons."
+            "Kete fov_state_check light-time correction from an observation-epoch "
+            "vector leaves C/2025 A6 with a 0.01-0.03 arcsec residual against Horizons."
         ),
         strict=True,
     )
@@ -300,6 +453,32 @@ class TestReferenceVectorEphemerisRestoration:
 class TestCalcGeometriesInvariants:
     """Basic local invariants for calc_geometries."""
 
+    @pytest.mark.parametrize("equatorial_target", [False, True])
+    def test_equatorial_fov_preserves_ecliptic_geometry(self, equatorial_target):
+        """Equivalent frames give the same geometry, including lunar elongation."""
+        utc_iso = REFERENCE_TIMES_UTC[0]
+        observer = _state_from_reference(utc_iso, "earth", desig="geocenter")
+        target = _state_from_reference(utc_iso, "15")
+        base = calc_geometries(
+            kete.SimultaneousStates([target], fov=_wide_fov(observer))
+        )
+        fov = kete.fov.ConeFOV(
+            observer=observer.as_equatorial,
+            pointing=kete.Vector([1, 0, 0], frame=kete.Frames.Equatorial),
+            angle=180.0,
+        )
+        state = target.as_equatorial if equatorial_target else target
+        actual = calc_geometries(kete.SimultaneousStates([state], fov=fov))
+
+        assert actual.keys() == base.keys()
+        for key in base:
+            if key in ("desig", "elong_lead"):
+                np.testing.assert_array_equal(actual[key], base[key], err_msg=key)
+            else:
+                np.testing.assert_allclose(
+                    actual[key], base[key], rtol=0, atol=1e-10, err_msg=key
+                )
+
     def test_elongation_and_leading_flag_use_target_observer_sun_geometry(self):
         """Elongation is unsigned and the flag identifies the leading side."""
         utc_iso = REFERENCE_TIMES_UTC[0]
@@ -319,14 +498,15 @@ class TestCalcGeometriesInvariants:
 
         elong = geoms["elong"]
         elong_lead = geoms["elong_lead"]
-        cross_z = sun2obs[1] * obs2target[0] - sun2obs[0] * obs2target[1]
+        sun_eq = ecl2eq(-sun2obs)
+        ra_sun = np.rad2deg(np.arctan2(sun_eq[1], sun_eq[0]))
 
         np.testing.assert_allclose(elong, expected, rtol=1e-12)
-        np.testing.assert_array_equal(elong_lead, cross_z > 0.0)
+        np.testing.assert_array_equal(elong_lead, wrap180(geoms["ra"] - ra_sun) < 0)
         assert elong_lead.dtype == np.bool_
 
     def test_elong_lead_identifies_leading_and_trailing(self):
-        """True means increasing ecliptic longitude from Sun to target."""
+        """True means the target is west of the Sun in RA (Horizons "/L")."""
         jd = 2460000.5
         observer_state = kete.State(
             desig="geocenter",
@@ -337,14 +517,14 @@ class TestCalcGeometriesInvariants:
         )
         target_states = [
             kete.State(
-                desig="leading",
+                desig="trailing",
                 jd=jd,
                 pos=kete.Vector([2.0, -1.0, 0.0], frame=kete.Frames.Ecliptic),
                 vel=kete.Vector([0.0, 0.0, 0.0], frame=kete.Frames.Ecliptic),
                 center_id=10,
             ),
             kete.State(
-                desig="trailing",
+                desig="leading",
                 jd=jd,
                 pos=kete.Vector([2.0, 1.0, 0.0], frame=kete.Frames.Ecliptic),
                 vel=kete.Vector([0.0, 0.0, 0.0], frame=kete.Frames.Ecliptic),
@@ -363,7 +543,8 @@ class TestCalcGeometriesInvariants:
         geoms = calc_geometries(ss)
 
         np.testing.assert_allclose(geoms["elong"], [135.0, 135.0, 180.0])
-        np.testing.assert_array_equal(geoms["elong_lead"], [True, False, False])
+        # Opposition: wrap180 maps the RA difference -180 to -180, so True.
+        np.testing.assert_array_equal(geoms["elong_lead"], [False, True, True])
 
     def test_lunar_elong_is_default_and_uses_light_time_moon(self):
         """lunar_elong uses the Moon at the emission epoch, like the targets."""
@@ -425,8 +606,8 @@ class TestCalcGeometriesInvariants:
         np.testing.assert_allclose(geoms["sky_motion"], expected, rtol=1e-12)
 
     def test_galactic_coords_present_and_correct(self):
-        from astropy.coordinates import SkyCoord
         import astropy.units as u
+        from astropy.coordinates import SkyCoord
 
         utc_iso = REFERENCE_TIMES_UTC[0]
         observer_state = _state_from_reference(utc_iso, "earth", desig="geocenter")
@@ -598,7 +779,10 @@ def test_calc_ephems_lunar_elong_column_is_default():
     geo_fov = _wide_fov(observer_state)
     states = [_state_from_reference(utc_iso, key) for key in ("4", "15", "433")]
     geo_ss0 = kete.SimultaneousStates(states, fov=geo_fov)
-    geo_ss = kete.fov.fov_state_check(geo_ss0, [geo_fov], dt_limit=3.0)[0]
+    if KETE_GE_3_3:
+        geo_ss = kete.fov.fov_state_check(geo_ss0, [geo_fov])[0]
+    else:
+        geo_ss = kete.fov.fov_state_check(geo_ss0, [geo_fov], dt_limit=3.0)[0]
     kwargs = dict(output=None, sort_by=None, compact=False)
 
     eph, _ = calc_ephems(SMALL_BODY_ORBITS, [geo_ss], lunar_elong=False, **kwargs)

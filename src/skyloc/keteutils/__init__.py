@@ -11,18 +11,6 @@ from .spice import *
 from .statevec import *
 from .stderr import *
 
-# Default targets for SpiceLocator
-DEFAULT_SPICE_PLANETS = [
-    "mercury",
-    "venus",
-    "mars",
-    "jupiter",
-    "saturn",
-    "uranus",
-    "neptune",
-    "pluto",
-]
-
 
 def get_spice_asteroid_names():
     """Get list of asteroid names loadable via SPICE in kete.
@@ -30,7 +18,7 @@ def get_spice_asteroid_names():
     Returns
     -------
     list of str
-        Names of the 5 large asteroids that kete uses as perturbers.
+        Names of the major asteroids, which kete uses as perturbers.
     """
     return [v["name"] for v in KETE_ASTEROIDS_PHYSICS.values()]
 
@@ -55,7 +43,7 @@ def get_default_spice_targets(include_planets=True, include_asteroids=True):
         Include planets in the target list. Default is True.
 
     include_asteroids : bool, optional
-        Include large asteroids in the target list. Default is True.
+        Include the major asteroids in the target list. Default is True.
 
     Returns
     -------
@@ -65,10 +53,8 @@ def get_default_spice_targets(include_planets=True, include_asteroids=True):
     """
     targets = []
     if include_planets:
-        # Planets: use SPICE IDs (e.g., "199" for Mercury)
-        targets.extend([str(info["spkid"]) for info in KETE_PLANETS.values()])
+        targets.extend(info["spice_target"] for info in KETE_PLANETS.values())
     if include_asteroids:
-        # Asteroids: use names (kete doesn't recognize SPKIDs like "20000001")
         # Note: names may cause fuzzy matching errors, which are caught in caller
         targets.extend([v["name"] for v in KETE_ASTEROIDS_PHYSICS.values()])
     return targets
@@ -81,7 +67,7 @@ def map_spice_name_to_desig(name):
     ----------
     name : str
         The SPICE target name (e.g., "vesta", "ceres", "mercury") or
-        SPICE ID string (e.g., "199" for Mercury, "20000004" for Vesta).
+        SPICE ID string (e.g., "20000004" for Vesta).
         Note: Asteroid SPKIDs are 20000000 + asteroid_number.
 
     Returns
@@ -103,10 +89,7 @@ def map_spice_name_to_desig(name):
         if name_str == str(info["spkid"]):
             return str(desig)  # e.g., "20000004" -> "4"
 
-    # Check planets by SPICE ID or name
-    for pname, pinfo in KETE_PLANETS.items():
-        if name_str == str(pinfo["spkid"]):
-            return pname  # e.g., "199" -> "mercury"
+    for pname in KETE_PLANETS:
         if lower_name == pname:
             return pname
 
@@ -125,7 +108,7 @@ def is_spice_resolvable(desig):
     Returns
     -------
     bool
-        True if the object is a planet or one of the 5 large asteroids.
+        True if the object is a planet or one of the major asteroids.
 
     str or None
         The SPICE-compatible name if resolvable, else None.
@@ -136,7 +119,7 @@ def is_spice_resolvable(desig):
     if desig_lower in KETE_PLANETS:
         return True, desig_lower
 
-    # Check large asteroids by name
+    # Check the major asteroids by name
     for d, info in KETE_ASTEROIDS_PHYSICS.items():
         if desig_lower == info["name"]:
             return True, info["name"]

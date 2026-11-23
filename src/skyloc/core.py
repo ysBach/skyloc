@@ -1,6 +1,8 @@
 import logging
+import warnings
 from collections.abc import Mapping
 from functools import cached_property
+from numbers import Real
 from pathlib import Path
 from typing import Optional
 
@@ -15,7 +17,14 @@ from .keteutils import (
     map_spice_name_to_desig,
     table_to_states,
 )
-from .keteutils._kete_import import kete
+from .keteutils import _util as keteutils_util
+from .keteutils._kete_compat import (
+    fov_state_check,
+    loaded_objects_with_ids,
+    propagate_n_body,
+)
+from .keteutils._kete_import import KETE_GE_3_3, kete
+from .keteutils._util import jd2float
 from .keteutils.fov import FOVCollection
 from .keteutils.propagate import (
     calc_geometries,
@@ -23,7 +32,11 @@ from .keteutils.propagate import (
     prepare_nbody_orbits,
     replace_loaded_with_spice,
 )
-from .keteutils.statevec import _check_jd_tol, select_cached_states
+from .keteutils.statevec import (
+    load_simstates,
+    save_simstates,
+    select_cached_states,
+)
 from .ssoflux import comet_mag, iau_hg_mag
 from .utils import listmask, tdb2utc
 
@@ -61,14 +74,27 @@ def _normalize_spin_models(
     return spin_map
 
 
+def _non_gravs_by_desig(non_gravs, orb, *, name="non_gravs"):
+    """Match an explicit model sequence to the given orbit rows."""
+    non_grav_models = list(non_gravs)
+    if len(non_grav_models) != len(orb):
+        raise ValueError(f"{name} sequence length must match the input orb length.")
+    desigs = orb["desig"]
+    model_map = dict(zip(desigs, non_grav_models))
+    if len(model_map) != len(non_grav_models):
+        duplicates = sorted(set(desigs[desigs.duplicated()]))
+        raise ValueError(f"Duplicate orbit designation(s) for {name}: {duplicates}")
+    return model_map
+
+
 def locator_twice(
     fovs,
     orb,
     simstates=None,
     drop_major_asteroids=True,
-    jd0=(np.mean, np.mean),
+    jd0=None,
     include_asteroids=(False, True),
-    dt_limit=(5.0, 0.5),
+    dt_limit=None,
     suppress_errors=True,
     add_obsid=True,
     drop_obsindex=True,
@@ -80,11 +106,14 @@ def locator_twice(
     jd0_tol: float = 1e-5,
     lunar_elong: bool = True,
 ):
-    """Simple utility function to run SSOLocator twice
+    """Find the objects in FOVs in 2 stages, and compute their ephemerides.
+
+    Each stage has its own settings: `jd0`, `include_asteroids`, `dt_limit`,
+    `non_gravs`, and `use_spice_for_loaded`. See Notes for details.
 
     Parameters
     ----------
-    fovs : FOVCollection, iterable of `kete.fov.FOV`, or `kete.fov.FOVList`
+    fovs : FOVCollection, or iterable of `kete.fov.FOV`
         Field of View(s) to check the propagated states against.
 
     orb : `pandas.DataFrame`
@@ -92,26 +121,41 @@ def locator_twice(
         `query.fetch_orb()`.
 
     simstates : `~kete.SimultaneousStates`, path-like, optional
-        Reuse supplied states in either pass when their epoch matches that
-        pass's target within `jd0_tol` days. At a different epoch, propagate
-        from `orb`, not from these states. A path loads a Parquet file
-        without validating its catalog fingerprint. Default is `None`.
+        States to reuse for faster computation by bypassing recomputation if
+        `jd0` is `None` or within `jd0_tol` days. Then the locator will use
+        `simstates` without new propagation. Otherwise, `orb` is used (propagated
+        to proper`jd0`), and `simstates` are ignored. A path is read with
+        `~skyloc.keteutils.load_simstates` (not the default loader in `kete`).
+        Default is `None`.
 
     drop_major_asteroids : bool, optional
-        If `True`, drop major asteroids (those loaded in kete) from the
-        `orb`. Default is `True`.
+        If `True`, drop the major asteroids from the `orb`. The major
+        asteroids are the 5 asteroids whose masses kete uses with
+        `include_asteroids`: 1 Ceres, 2 Pallas, 4 Vesta, 10 Hygiea, and 704
+        Interamnia. Default is `True`.
 
-    jd0 : tuple of callable or float, optional
-        A 2-tuple of JDs (or callables) for the first and second propagation.
-        Default is ``(np.mean, np.mean)``.
+    jd0 : 2-tuple of {float, callable, `None`}, or `None`, optional
+        The epochs (TDB JD) to which the stages to use (i.e., propagate the
+        objects to). A callable (e.g., `np.mean`) takes 1 argument as the list
+        of all FOV epochs of the stage and returns the output. `None` (default)
+        lets skyloc pick it:
 
-    include_asteroids : tuple of bool, optional
-        A 2-tuple indicating whether to include asteroids in the first and
-        second propagation. Default is ``(False, True)``.
+        * If the stage already has states (`simstates`, or in the 2nd stage,
+          the reused 1st-stage states), we use them at their own epoch.
+        * Otherwise, `np.min(FOV epochs)` for kete (>=3.3), and
+          the (min + max) / 2 for kete_ipac (v1.x). See Notes.
 
-    dt_limit : tuple of float, optional
-        A 2-tuple of time limits (days) for 2-body approximation in the first
-        and second check. Default is ``(5.0, 0.5)``.
+        ``jd0=None`` is the same as ``(None, None)``.
+
+    include_asteroids : 2-tuple of bool, optional
+        If `True`, the N-body motion of that stage includes the masses of the 5
+        major asteroids. Default is ``(False, True)``.
+
+    dt_limit : float, 2-tuple of float, or None, optional
+        Longest time span in days of 2-body motion, one value per stage. A
+        float sets `dt_limit[0]` only. `None`, for the whole value or one
+        item, means ``(5.0a, 0.5)``. See Notes.
+        Default is `None`.
 
     suppress_errors : bool, optional
         If `True`, suppress errors during propagation. Default is `True`.
@@ -126,23 +170,25 @@ def locator_twice(
         If `True`, add "jd_tdb" and "jd_utc" columns to the result.
         Default is `True`.
 
-    non_gravs : list of bool, optional
-        A 2-element list indicating whether to use non-gravitational terms
-        for the first and second propagation. Default is ``[True, True]``.
+    non_gravs : 2-tuple of 2 settings, optional
+        Non-gravitational models of each stage. `True` builds the models from
+        `orb`, and `False` disables them. A sequence for the 2nd stage must
+        contain one model or `None` per row of the **original** `orb`,
+        including rows that the 1st stage excludes. Default is ``[True,
+        True]``.
 
     calc_ephems_crude : bool, optional
-        If `True`, calculate ephemerides after the first crude step.
+        If `True`, calculate ephemerides after the 1st stage.
         Default is `False`.
 
     use_spice_for_loaded : tuple of bool, optional
-        A 2-tuple indicating whether to use SPICE kernels to re-insert
-        large asteroids loaded in kete after the n-body FOV state check.
-        Default is ``(True, True)``.
+        If `True`, that stage also finds the major asteroids in the FOVs, with
+        their SPICE states. Default is ``(True, True)``.
 
     jd0_tol : float, optional
-        Finite, non-negative epoch tolerance in days for both passes.
+        Finite, non-negative epoch tolerance in days for both stages.
         Reuse requires an epoch difference strictly less than this value;
-        `0` disables reuse. Default is `1e-5` days (0.864 seconds).
+        `0` disables reuse. Default is `1e-5` days (0.864 sec).
         Reused states retain their epoch. This is not a positional accuracy
         guarantee.
 
@@ -150,36 +196,114 @@ def locator_twice(
         If `True`, add the ``"lunar_elong"`` column (Target-Observer-Moon
         angle in degrees) to the ephemerides. Default is `True`.
 
+    Returns
+    -------
+    sl1, sl2 : `SSOLocator`
+        The locators of the 1st and 2nd stages. `sl2` is identical to `sl1` if
+        the 2nd stage is skipped.
+
     Notes
     -----
-    For repeated full-catalog caches, optionally prepare states with
-    `CachedOrbPropagator` and pass its result here alongside the same `orb`.
-    Matching-epoch states bypass propagation, so their force settings must
-    be suitable for either pass that reuses them. Missing cached objects
-    are omitted; this function does not validate full-catalog provenance.
+    .. note::
+       TL;DR: the 1st stage quickly drops the objects that have no hope of
+       being in any FOV (For any reasonably large FoVs, >90% of them). Then the
+       2nd stage computes the ephemerides of the remaining candidates
+       precisely (<< 1 arcsec offset).
 
-    Arguments `jd0`, `include_asteroids`, and `dt_limit` must be 2-tuple, such
-    that 0-th is used for the first crude calculation and 1-th is used for the
-    second refined calculation.
+    **1st stage (quick approximation)** finds the **candidates**. All
+    objects are propagated with N-body **to `jd0[0]`** (not to each FOV
+    epoch), and then checked against the FOVs with
+    ``kete.fov.fov_state_check``:
 
-    First crude calculation is meant to be used with `include_asteroids=False`
-    and large `dt_limit`, to check which objects will be in the FoVs.
+    * `kete_ipac` (v1.x): FOVs are grouped so that each group spans ``< 2 *
+      dt_limit[0]`` days by kete. The states are propagated with N-body to the
+      middle epoch of a group only if it is ``>= dt_limit[0]`` days away from
+      the current state epoch. Then each FOV ``<= dt_limit[0]`` days from the
+      state epoch uses the quick 2-body approximation, and the other FOVs use
+      N-body. So I recommend chunks of FOVs that span ``< 2 * dt_limit[0]``
+      days. The default `jd0[0]` is the middle of the FOV epochs, because it
+      makes the longest 2-body step as short as possible.
+    * `kete` (>=3.3): the FOV check is always N-body to each FOV epoch, and it
+      has no `dt_limit`. It is exact, but it can be much slower than 2-body
+      when we have > 1M of objects and the FOV epochs are close to `jd0[0]`.
+      kete first propagates every object to the earliest FOV epoch, so the
+      default `jd0[0]` is that epoch, and this first N-body run is not
+      repeated. A `dt_limit` value other than `None` is not used, and gives a
+      `UserWarning`.
 
-    In contrast, the second refined calculation is meant to be used with
-    `include_asteroids=True` and a smaller `dt_limit`, to get more accurate
-    results for the objects that are actually in the FoVs.
+    **2nd stage (precise)** checks only the **candidates**, with
+    ``kete.fov.fov_state_check``, and computes their precise ephemerides. They
+    are propagated with N-body to `jd0[1]`, again from the orbital elements.
+    Two shortcuts avoid repeating the same work:
 
+    * If both stages have the same `include_asteroids` and `non_gravs`, and
+      `jd0[1]` is `None` or within `jd0_tol` days of the 1st-stage epoch,
+      the 2nd stage reuses the states of the 1st stage.
+    * With kete (>=3.3), if both stages have the same `jd0`,
+      `include_asteroids`, `non_gravs`, and `use_spice_for_loaded`, the 2nd
+      stage would only repeat the 1st stage. So it is skipped: the
+      ephemerides are computed from the 1st stage, and `sl2` is `sl1`. With
+      the same callable `jd0` (e.g., `np.mean`), the two start epochs can
+      differ because the 2nd stage has fewer FOVs, but this changes only the
+      integration path, not the forces.
+
+    The 2nd stage looks only at the FOVs that contain candidates. If only the
+    2nd stage uses SPICE (`use_spice_for_loaded`), it checks the major
+    asteroids in all FOVs.
+
+    **Forces.** Each stage can include the masses of the major asteroids
+    (`include_asteroids`) and non-gravitational forces (`non_gravs`).
+    Non-gravitational forces are on in both stages by default, because they
+    barely add computation time: only 977 of 1,573,014 orbits (0.06%) in the
+    SBDB table of 2026-09-29 have A1, A2, A3, or DT. Of course, both are
+    tunable. kete_ipac (v1.x) applies non-gravitational forces only when it
+    propagates to `jd0`, and its FOV check ignores them.
+
+    **Cached states.** For repeated full-catalog runs, prepare the states with
+    `CachedOrbPropagator` and pass them as `simstates`, together with the
+    same `orb`. A stage that uses them (see `jd0`) does not propagate them
+    again, so they must have been made with force settings that suit that
+    stage. Missing objects are simply omitted, and this function does not
+    check where the states came from.
     """
-    jd0_tol = _check_jd_tol(jd0_tol, "jd0_tol", allow_zero=True)
+    if jd0 is None:
+        jd0 = (None, None)
+    if dt_limit is None:
+        dt_limit = (None, None)
+    elif isinstance(dt_limit, Real):
+        dt_limit = (dt_limit, None)
+    else:
+        dt_limit = tuple(dt_limit)
+    if KETE_GE_3_3:
+        ignored = [f"dt_limit[{i}]" for i in range(2) if dt_limit[i] is not None]
+        if ignored:
+            warnings.warn(
+                f"{' and '.join(ignored)} ignored with kete (>=3.3): its FOV check is "
+                "exact N-body. Use None for an ignored value to silence this warning.",
+                UserWarning,
+                stacklevel=2,
+            )
+    dt_limit = tuple(
+        default if value is None else value
+        for value, default in zip(dt_limit, (5.0, 0.5))
+    )
+    # The kete (>=3.3) FOV check does not take dt_limit.
+    pass_dt_limit = (None, None) if KETE_GE_3_3 else tuple(dt_limit)
+    non_gravs1, non_gravs2 = non_gravs
+    models2 = (
+        None
+        if isinstance(non_gravs2, bool)
+        else _non_gravs_by_desig(non_gravs2, orb, name="non_gravs[1]")
+    )
     if simstates is not None:
         if not isinstance(simstates, kete.SimultaneousStates):
-            simstates = kete.SimultaneousStates.load_parquet(simstates)
+            simstates = load_simstates(simstates)
 
     sl1 = SSOLocator(
         fovs=fovs,
         orb=orb,
         simstates=simstates,
-        non_gravs=non_gravs[0],
+        non_gravs=non_gravs1,
         drop_major_asteroids=drop_major_asteroids,
     )
     sl1.propagate_n_body(
@@ -189,27 +313,77 @@ def locator_twice(
         include_asteroids=include_asteroids[0],
     )
     sl1.fov_state_check(
-        dt_limit=dt_limit[0],
+        dt_limit=pass_dt_limit[0],
         include_asteroids=include_asteroids[0],
         use_spice_for_loaded=use_spice_for_loaded[0],
     )
 
-    if calc_ephems_crude:
+    skip_second = (
+        KETE_GE_3_3
+        and jd0[0] == jd0[1]
+        and include_asteroids[0] == include_asteroids[1]
+        and non_gravs1 is non_gravs2
+        and use_spice_for_loaded[0] == use_spice_for_loaded[1]
+    )
+    if calc_ephems_crude or skip_second:
         sl1.calc_ephems(
             add_obsid=add_obsid,
             drop_obsindex=drop_obsindex,
             add_jds=add_jds,
             lunar_elong=lunar_elong,
         )
+    if skip_second:
+        logger.info(
+            "2nd stage skipped: kete (>=3.3) and both stages have the same "
+            "settings, so it would repeat the 1st-stage N-body check."
+        )
+        return sl1, sl1
 
+    sl2_fovs = sl1.fovc_hasobj
     sl2_orb = sl1.orb.loc[sl1.orb_infov_mask].copy()
-    sl2_spice_orb = sl1._spice_asteroid_orb.loc[sl1.spice_asteroid_infov_mask].copy()
+    if (
+        drop_major_asteroids
+        and not use_spice_for_loaded[0]
+        and use_spice_for_loaded[1]
+        and len(sl1._spice_asteroid_orb)
+    ):
+        # There were no SPICE checks to narrow the SPICE objects or their fields.
+        sl2_fovs = sl1.fovc
+        sl2_spice_orb = sl1._spice_asteroid_orb
+    else:
+        sl2_spice_orb = sl1._spice_asteroid_orb.loc[
+            sl1.spice_asteroid_infov_mask
+        ].copy()
+
+    # Stage 2 reuses the stage-1 states if its start epoch and forces match.
+    # jd0[1]=None takes the stage-1 epoch.
+    sl2_simstates = simstates
+    if (
+        include_asteroids[0] == include_asteroids[1]
+        and non_gravs1 is non_gravs2
+        and sl1.jd0 is not None
+        and sl2_fovs is not None
+        and len(sl2_fovs) > 0
+        and len(sl2_orb) > 0
+    ):
+        jd0_2 = jd0[1]
+        if jd0_2 is None:
+            jd0_2 = sl1.jd0
+        elif not isinstance(jd0_2, (float, int)):
+            jd0_2 = jd0_2(sl2_fovs.fov_jds)
+        if abs(jd0_2 - sl1.jd0) < jd0_tol:
+            candidates = set(sl2_orb["desig"])
+            reused = [st for st in sl1.states_propagated_jd0 if st.desig in candidates]
+            if reused:
+                sl2_simstates = kete.SimultaneousStates(reused)
 
     sl2 = SSOLocator(
-        fovs=sl1.fovc_hasobj,
+        fovs=sl2_fovs,
         orb=sl2_orb,
-        simstates=simstates,
-        non_gravs=non_gravs[1],
+        simstates=sl2_simstates,
+        non_gravs=(
+            non_gravs2 if models2 is None else [models2[d] for d in sl2_orb["desig"]]
+        ),
         drop_major_asteroids=drop_major_asteroids,
         spice_asteroid_orb=sl2_spice_orb if len(sl2_spice_orb) > 0 else None,
     )
@@ -220,7 +394,7 @@ def locator_twice(
         include_asteroids=include_asteroids[1],
     )
     sl2.fov_state_check(
-        dt_limit=dt_limit[1],
+        dt_limit=pass_dt_limit[1],
         include_asteroids=include_asteroids[1],
         use_spice_for_loaded=use_spice_for_loaded[1],
     )
@@ -260,32 +434,23 @@ class Locator:
         """Delete the FOVCollection."""
         self._fovc = None
 
-    def fov_static_check(self):
-        """Check which objects are in the FOVs."""
-
-        pass
-
-    # for planet in ["mars", "jupiter", "saturn", "uranus", "neptune", "pluto"]:
-    #     # do for planets
-    #     simstas.extend(kete.fov.fov_spice_check(planet, self.fovc.fovlist))
-
 
 class SpiceLocator(Locator):
     """A class to locate objects in a given Field of View (FOV) using SPICE.
 
     This locator uses SPICE kernels to compute ephemerides for planets,
-    satellites, and large asteroids. It bypasses n-body propagation which
-    can produce NaN for objects that are treated as perturbers (like the
-    5 large asteroids in kete).
+    satellites, and the major asteroids. It bypasses N-body propagation, which
+    can produce NaN for objects that are also perturbers, such as the major
+    asteroids.
 
     Parameters
     ----------
-    fovs : FOVCollection, iterable of `kete.FOV`, or `kete.FOVList`
+    fovs : FOVCollection, or iterable of `kete.FOV`
         Field of View(s) to check against.
 
     targets : list of str, optional
         List of target names to locate. These must be SPICE-resolvable names
-        (planets, satellites, or large asteroids loaded in kete).
+        (planets, satellites, or the major asteroids).
         If `None`, uses default targets from `get_default_spice_targets()`.
         Default is `None`.
 
@@ -294,7 +459,7 @@ class SpiceLocator(Locator):
         Default is `True`.
 
     include_asteroids : bool, optional
-        If `True` and targets is `None`, include kete's 5 large asteroids.
+        If `True` and targets is `None`, include the major asteroids.
         Default is `True`.
 
     Attributes
@@ -329,7 +494,7 @@ class SpiceLocator(Locator):
         else:
             self.targets = list(targets)
 
-        self.loaded = kete.spice.loaded_objects()
+        self.loaded = loaded_objects_with_ids()
 
         # Results storage (populated by fov_spice_check)
         self.fov_check_simstates = None
@@ -337,21 +502,33 @@ class SpiceLocator(Locator):
         self.fov_check_objids = None
 
     def load_spice(self, fpaths):
-        """Load additional SPICE kernels.
+        """Load additional SPK kernels on top of the loaded kernels.
 
         Parameters
         ----------
-        fpaths : str or list of str
-            Path(s) to SPICE kernel files to load.
+        fpaths : str, Path, or list of str or Path
+            Path(s) to SPK (``.bsp``) files, e.g., planetary satellite kernels.
+
+        Notes
+        -----
+        Kete has no public function that adds SPK files without first
+        clearing all kernels (``kete.spice.kernel_reload`` clears them), so
+        this calls ``kete._core.spk_load``, which exists in kete_ipac (v1.x)
+        and kete (>=3.3). Where an added file and a loaded kernel cover the same
+        object and time, kete (>=3.3) uses the file loaded last and kete_ipac
+        (v1.x) uses the file loaded first.
         """
-        kete.spice.load_spice(fpaths)
-        self.loaded = kete.spice.loaded_objects()
+        if isinstance(fpaths, (str, Path)):
+            fpaths = [fpaths]
+        kete._core.spk_load([str(f) for f in fpaths])
+        keteutils_util._KETE_CACHE = None
+        self.loaded = loaded_objects_with_ids()
 
     def fov_spice_check(self):
         """Check which SPICE targets are visible in the FOVs.
 
         Uses `kete.fov.fov_spice_check()` to determine visibility of
-        planets, satellites, and large asteroids.
+        planets, satellites, and the major asteroids.
 
         Results are stored in:
         - `self.fov_check_simstates`: List of SimultaneousStates
@@ -438,7 +615,7 @@ class SpiceLocator(Locator):
         spins : Mapping or None, optional
             Opt-in spin/pole models keyed by target designation as emitted in
             the SPICE states (for example lowercase ``"ceres"`` or
-            ``"vesta"`` for default SPICE asteroids, or ``"mars barycenter"``).
+            ``"vesta"`` for the major asteroids, or ``"mars barycenter"``).
             Keys must match the emitted state designations exactly; unmatched
             mapping keys are ignored, consistent with `calc_geometries`.
             Complete `~skyloc.geometry.IAUSpin` instances populate sub-solar
@@ -479,7 +656,7 @@ class SpiceLocator(Locator):
             # For SPICE objects, we don't have H/G magnitudes, use placeholder
             geoms["vmag"] = np.full(len(geoms["desig"]), 99.0, dtype=np.float32)
 
-            # Add magnitude estimates for large asteroids if available
+            # Add magnitude estimates for the major asteroids if available
             for i, desig in enumerate(geoms["desig"]):
                 for num, info in KETE_ASTEROIDS_PHYSICS.items():
                     if desig.lower() == info["name"]:
@@ -498,7 +675,7 @@ class SpiceLocator(Locator):
             eph = pd.DataFrame.from_dict(geoms)
             eph["obsindex"] = idx
             if add_jds:
-                eph["jd_tdb"] = _simulstates.jd
+                eph["jd_tdb"] = jd2float(_simulstates.jd)
             obsids.append(_simulstates.fov.observer.desig)
             dfs.append(eph)
 
@@ -544,7 +721,7 @@ class StarLocator(Locator):
 
     Parameters
     ----------
-    fovs : FOVCollection, iterable of `kete.FOV`, or `kete.FOVList`
+    fovs : FOVCollection, or iterable of `kete.FOV`
         Field of View(s) to check against.
 
     sources : pandas.DataFrame, optional
@@ -635,7 +812,7 @@ class StarLocator(Locator):
         ]
 
         results = kete.fov.fov_static_check(source_vectors, self.fovc.fovlist)
-        # [(indices, fov), ...] for FOVs with hits
+        # [(indices, fov), ...] for FOVs that contain objects
 
         fov2objs = {}
         all_visible_indices = set()
@@ -706,7 +883,7 @@ class SSOLocator(Locator):
         """
         Parameters
         ----------
-        fovs : FOVCollection, iterable of `kete.fov.FOV`, or `kete.fov.FOVList`
+        fovs : FOVCollection, or iterable of `kete.fov.FOV`
             Field of View(s) to check the propagated states against.
 
         orb : `pandas.DataFrame`
@@ -714,15 +891,18 @@ class SSOLocator(Locator):
             `query.fetch_orb()`.
 
         simstates : `~kete.SimultaneousStates`, path-like, or `None`, optional
-            Pre-propagated states at a common epoch, or a Parquet path.
-            `propagate_n_body` reuses them only when their epoch matches its
-            target within `jd0_tol`; otherwise it starts from `orb`.
+            Pre-propagated states at a common epoch, or a Parquet path
+            read by `~skyloc.keteutils.load_simstates`.
+            `propagate_n_body` reuses them when its `jd0` is `None` or within
+            `jd0_tol` of their epoch; otherwise it starts from `orb`.
             File paths load without catalog-fingerprint validation. If `None`,
             call `propagate_n_body` before `fov_state_check`. Default is `None`.
 
-        non_gravs : list, bool, optional
-            A list of non-gravitational terms for each object. If provided, then
-            every object must have an associated `kete.NonGravModel` or `None`.
+        non_gravs : sequence or bool, optional
+            An explicit sequence contains one `kete.NonGravModel` or
+            `None` per row of either the input `orb` or the N-body orbit
+            table after dropping the major asteroids. Use the row order of the
+            corresponding table. Models for dropped rows are unused.
             If `True`, `keteutils.make_nongravs_models` will be used, i.e.,
             objects with non-gravitational terms will have non-gravitational
             models by `kete.NonGravModel.new_comet()`.
@@ -733,16 +913,15 @@ class SSOLocator(Locator):
             If `True`, copy the `orb` DataFrame. Default is `False`.
 
         drop_major_asteroids : bool, optional
-            If `True`, the kete-loaded asteroids (1 Ceres, 2 Pallas,
-            4 Vesta, 10 Hygiea, 704 Interamnia, as of kete v.1.1) are dropped
-            from `orb` before n-body propagation. Their orbits are stored in
+            If `True`, the major asteroids (1 Ceres, 2 Pallas, 4 Vesta, 10 Hygiea, and 704 Interamnia)
+            are dropped from `orb` before N-body propagation. Their orbits are stored in
             `self._spice_asteroid_orb` and checked via SPICE in
             `fov_state_check` (when `use_spice_for_loaded=True`).
             Default is `True`.
 
         spice_asteroid_orb : `pandas.DataFrame` or `None`, optional
             Orbit rows for the SPICE-loadable asteroids, used instead of
-            extracting them automatically from `orb`. Useful in the second
+            extracting them automatically from `orb`. Useful in the 2nd
             pass of `locator_twice` to pass an already-filtered subset.
             If `None`, rows are extracted from `orb` by designation.
             Default is `None`.
@@ -760,7 +939,6 @@ class SSOLocator(Locator):
         self._validate_orb(orb)
         self._drop_major_asteroids = drop_major_asteroids
         self._spin_orb_desigs = orb["desig"]
-        spin_map = _normalize_spin_models(spins, orb)
 
         nbody_orb, spice_orb, _ = prepare_nbody_orbits(
             orb,
@@ -771,42 +949,49 @@ class SSOLocator(Locator):
             self._spice_asteroid_orb = spice_asteroid_orb
         else:
             self._spice_asteroid_orb = spice_orb
-        if spin_map is not None:
-            valid_spin_desigs = set(orb["desig"]).union(
-                self._spice_asteroid_orb["desig"]
-            )
-            unknown_spins = sorted(set(spin_map) - valid_spin_desigs)
-            if unknown_spins:
-                raise KeyError(f"Unknown spin designation(s): {unknown_spins}")
-        self.spins = spin_map
+        self.spins = _normalize_spin_models(
+            spins,
+            orb,
+            valid_desigs=set(orb["desig"]).union(self._spice_asteroid_orb["desig"]),
+        )
         self._spice_asteroid_sbdbdesigs = self._spice_asteroid_orb["desig"].tolist()
         self._spice_asteroid_spkids = [
             str(KETE_ASTEROIDS_PHYSICS[desig]["spkid"])
             for desig in self._spice_asteroid_sbdbdesigs
         ]
 
-        orb = nbody_orb
-        self._orb = orb
+        self._orb = nbody_orb
 
         if isinstance(non_gravs, bool):
             if non_gravs:
-                self.non_gravs = make_nongravs_models(orb)
+                self.non_gravs = make_nongravs_models(nbody_orb)
             else:
-                self.non_gravs = [None] * len(orb)
+                self.non_gravs = [None] * len(nbody_orb)
         else:
-            self.non_gravs = list(non_gravs)
+            models = list(non_gravs)
+            if len(models) == len(orb):
+                model_map = _non_gravs_by_desig(models, orb)
+                self.non_gravs = [model_map[d] for d in nbody_orb["desig"]]
+            elif len(models) == len(nbody_orb):
+                self.non_gravs = models.copy()
+            else:
+                raise ValueError(
+                    "non_gravs sequence length must match the input orb "
+                    f"({len(orb)} rows) or the N-body orbit table "
+                    f"({len(nbody_orb)} rows); got {len(models)}."
+                )
 
         if simstates is None:
             self.jd0 = None
             self.states_propagated_jd0 = None
         else:
             try:
-                self.jd0 = simstates.jd
+                self.jd0 = jd2float(simstates.jd)
                 self.states_propagated_jd0 = simstates.states
             except AttributeError:
                 # simstates is path-like
-                simstates = kete.SimultaneousStates.load_parquet(simstates)
-                self.jd0 = simstates.jd
+                simstates = load_simstates(simstates)
+                self.jd0 = jd2float(simstates.jd)
                 self.states_propagated_jd0 = simstates.states
 
             self.states_propagated_jd0 = self._select_orb_states(
@@ -861,7 +1046,7 @@ class SSOLocator(Locator):
 
     def propagate_n_body(
         self,
-        jd0=np.mean,
+        jd0=None,
         jd0_tol: float = 1e-5,
         suppress_errors=True,
         include_asteroids=False,
@@ -869,15 +1054,20 @@ class SSOLocator(Locator):
         output=None,
         overwrite=False,
     ):
-        """Propagate the orbits to the mean JD of the FOVs.
+        """Propagate the orbits to the start epoch `jd0`.
 
         Parameters
         ----------
-        jd0 : float, callable, optional
-            A JD (TDB) to propagate the initial states to. If callable (e.g.,
-            `np.mean`), it will be applied to the `.observer.jd` of the FOVs
-            (e.g., `np.mean([fov.observer.jd for fov in self.fovc.fovlist])`).
-            Default is `np.mean`, which uses the mean JD of the FOVs.
+        jd0 : float, callable, or None, optional
+            Start epoch (TDB JD). A float is the epoch itself, and a callable
+            (e.g., `np.mean`) computes it from the FOV epochs,
+            ``self.fovc.fov_jds``. `None` uses the states that already exist,
+            at their own epoch: first the states of this locator (from
+            `simstates` or an earlier call, unless `jd0_tol` is `0`), then an
+            existing `output` file (unless `overwrite`). If there are none, the
+            epoch is the earliest FOV epoch with kete (>=3.3), and the middle
+            of the FOV epochs, ``(min + max) / 2``, with kete_ipac (v1.x). See
+            Notes for why. Default is `None`.
 
         jd0_tol : float, optional
             Finite, non-negative epoch tolerance in days. Reuse existing
@@ -901,8 +1091,8 @@ class SSOLocator(Locator):
             i.e., same as `self.orb`. Default is `None`.
 
         output : str or `~pathlib.Path`, optional
-            If provided, save the propagated states to a parquet file.
-            Default is `None`.
+            If provided, save the propagated states to a Parquet file with
+            `~skyloc.keteutils.save_simstates`. Default is `None`.
 
         overwrite : bool, optional
             If `True`, re-do the calculation and overwrite the existing output file
@@ -911,12 +1101,20 @@ class SSOLocator(Locator):
 
         Notes
         -----
-        If `output` is provided and the file already exists, and `overwrite` is
-        `False`, the function will load the existing file instead of redoing
-        the calculation. This means a completely meaningless results can be
-        returned if the file is not up to date.
+        **Default epoch.** The FOV check of kete (>=3.3) first propagates every
+        object to the earliest FOV epoch, so starting there saves one N-body
+        run. The FOV check of kete_ipac (v1.x) uses a 2-body step for each FOV
+        within `dt_limit` days of the state epoch, and the middle of the FOV
+        epochs makes the longest such step as short as possible.
+
+        **Output file.** If `output` is provided and the file already exists,
+        and `overwrite` is `False`, the function will load the existing file
+        instead of redoing the calculation. The loaded states keep the epoch of
+        the file. A float or callable `jd0` that differs from it by `jd0_tol`
+        days or more raises `ValueError`. Nothing else is checked, so a
+        completely meaningless result can be returned if the file is not up to
+        date.
         """
-        jd0_tol = _check_jd_tol(jd0_tol, "jd0_tol", allow_zero=True)
         output_exists = False
         if output is not None:
             output = str(output)
@@ -927,17 +1125,33 @@ class SSOLocator(Locator):
             self.states_propagated_jd0 = []
             return
 
-        if not isinstance(jd0, (float, int)):
-            # Use the mean JD of the FOVs
+        has_states = self.states_propagated_jd0 is not None and self.jd0 is not None
+        load_from_cache = output_exists and not overwrite
+        explicit_jd0 = jd0 is not None
+        cached = None
+        if jd0 is None:
+            if has_states and len(self.states_propagated_jd0) > 0 and jd0_tol > 0:
+                jd0 = self.jd0
+            elif load_from_cache:
+                cached = load_simstates(output)
+                jd0 = jd2float(cached.jd)
+            elif self.fovc is not None:
+                fov_jds = self.fovc.fov_jds
+                jd0 = (
+                    float(fov_jds.min())
+                    if KETE_GE_3_3
+                    else 0.5 * float(fov_jds.min() + fov_jds.max())
+                )
+            else:
+                raise ValueError(
+                    "jd0=None needs FOVs, existing states, or an existing output "
+                    "file to choose the start epoch."
+                )
+        elif not isinstance(jd0, (float, int)):
             jd0 = jd0(self.fovc.fov_jds)
 
         # Skip propagation if simstates already at target epoch
-        if (
-            self.states_propagated_jd0 is not None
-            and self.jd0 is not None
-            and abs(self.jd0 - jd0) < jd0_tol
-            and objmask is None
-        ):
+        if has_states and abs(self.jd0 - jd0) < jd0_tol and objmask is None:
             logger.info(
                 "Skipping propagation: simstates already at JD %.2f (%d states)",
                 jd0,
@@ -945,13 +1159,19 @@ class SSOLocator(Locator):
             )
             return
 
-        # Determine whether to compute fresh or load from cache
-        load_from_cache = output_exists and not overwrite
-
         if load_from_cache:
-            states0 = self._select_orb_states(
-                kete.SimultaneousStates.load_parquet(output).states
-            )
+            if cached is None:
+                cached = load_simstates(output)
+            cached_jd = jd2float(cached.jd)
+            if explicit_jd0 and cached_jd != jd0 and not abs(cached_jd - jd0) < jd0_tol:
+                raise ValueError(
+                    f"The output file {output} has states at JD {cached_jd} (TDB), "
+                    f"but jd0 is JD {jd0}: they differ by jd0_tol={jd0_tol} days or "
+                    "more. Use overwrite=True to propagate again, or use jd0=None or "
+                    "a jd0 that matches the file epoch."
+                )
+            jd0 = cached_jd
+            states0 = self._select_orb_states(cached.states)
             logger.debug("Loaded cached states from %s", output)
         else:
             n_states = len(self.states_from_orb)
@@ -965,31 +1185,29 @@ class SSOLocator(Locator):
                     )
 
             states0 = (
-                list(
-                    kete.propagate_n_body(
-                        listmask(self.states_from_orb, selected_mask),
-                        jd=jd0,
-                        include_asteroids=include_asteroids,
-                        non_gravs=listmask(self.non_gravs, selected_mask),
-                        suppress_errors=suppress_errors,
-                    )
+                propagate_n_body(
+                    listmask(self.states_from_orb, selected_mask),
+                    jd=jd0,
+                    include_asteroids=include_asteroids,
+                    non_gravs=listmask(self.non_gravs, selected_mask),
+                    suppress_errors=suppress_errors,
                 )
                 if selected_mask.any()
                 else []
             )
             logger.info("Propagated %d states to JD %.2f", len(states0), jd0)
 
-        # When drop_major_asteroids=False, the user wants to see raw n-body NaN.
-        # When drop_major_asteroids=True, the 5 loaded asteroids are not in orb,
+        # When drop_major_asteroids=False, the user wants to see raw N-body NaN.
+        # When drop_major_asteroids=True, the major asteroids are not in orb,
         # so this is a no-op safety net in case any slip through from cache.
         if include_asteroids and self._drop_major_asteroids:
             states0 = replace_loaded_with_spice(states0, jd0)
 
         # Save to output file if requested (and not loaded from cache)
         if output is not None and not load_from_cache and states0:
-            kete.SimultaneousStates(states0).save_parquet(output)
+            save_simstates(states0, output, overwrite=True)
             # Reload to ensure consistency
-            states0 = kete.SimultaneousStates.load_parquet(output).states
+            states0 = load_simstates(output).states
             logger.debug("Saved propagated states to %s", output)
 
         self.jd0 = jd0
@@ -997,7 +1215,7 @@ class SSOLocator(Locator):
 
     def fov_state_check(
         self,
-        dt_limit=3.0,
+        dt_limit=None,
         include_asteroids=False,
         use_spice_for_loaded=True,
         include_planets=False,
@@ -1007,22 +1225,23 @@ class SSOLocator(Locator):
 
         Parameters
         ----------
-        dt_limit : float, optional
-            Length of time in days where 2-body mechanics is a good approximation.
-            Default is ``3.0`` days.
+        dt_limit : float or None, optional
+            Time span in days within which kete_ipac (v1.x) replaces N-body with a
+            2-body step. `None` means ``3.0`` days with kete_ipac (v1.x). kete (>=3.3)
+            is exact N-body and ignores it, with a `UserWarning` if a value
+            is given. Default is `None`.
 
         include_asteroids : bool, optional
             If `True`, pass `include_asteroids=True` to
-            `kete.fov.fov_state_check`, enabling perturbation by the 5 large
-            kete-loaded asteroids during the 2-body refinement step.
+            `kete.fov.fov_state_check`, enabling perturbation by the major
+            asteroids during N-body propagation.
             Default is `False`.
 
         use_spice_for_loaded : bool, optional
             If `True` and `drop_major_asteroids=True`, use SPICE kernels to
-            locate the kete-loaded asteroids (Ceres, Pallas, Vesta, Hygiea,
-            Interamnia) in the FOVs. Has no effect when
+            locate the major asteroids in the FOVs. Has no effect when
             `drop_major_asteroids=False` because those asteroids were already
-            propagated n-body and will be found (or not) via the n-body FOV
+            propagated N-body and will be found (or not) via the N-body FOV
             check. Default is `True`.
 
         include_planets : bool, optional
@@ -1040,7 +1259,7 @@ class SSOLocator(Locator):
         Sets the following attributes after the check:
 
         self.fov_check_simstates : list of `kete.SimultaneousStates`
-            Combined n-body and SPICE results (all FOVs with any object).
+            Combined N-body and SPICE results (all FOVs with any object).
 
         self.fov_check_spice_simstates : list of `kete.SimultaneousStates`
             SPICE-only results; empty list if no SPICE targets were checked.
@@ -1062,23 +1281,32 @@ class SSOLocator(Locator):
             Boolean mask over `self.orb` for objects found in any FOV.
 
         self.spice_asteroid_infov_mask : np.ndarray of bool
-            Boolean mask over `self._spice_asteroid_orb` for SPICE asteroids
-            found in any FOV.
+            Boolean mask over `self._spice_asteroid_orb` for the major
+            asteroids found in any FOV.
         """
         if (
             self.states_propagated_jd0 is not None
             and len(self.states_propagated_jd0) > 0
         ):
-            simstas = kete.fov.fov_state_check(
+            non_gravs = None
+            if KETE_GE_3_3:
+                # Only the kete (>=3.3) FOV check applies non-gravitational forces.
+                if any(model is not None for model in self.non_gravs):
+                    model_map = _non_gravs_by_desig(self.non_gravs, self.orb)
+                    non_gravs = [
+                        model_map[state.desig] for state in self.states_propagated_jd0
+                    ]
+            simstas = fov_state_check(
                 self.states_propagated_jd0,
                 self.fovc.fovlist,
                 dt_limit=dt_limit,
                 include_asteroids=include_asteroids,
+                non_gravs=non_gravs,
             )
         else:
             simstas = []
 
-        # Handle loaded asteroids that were intentionally dropped before n-body
+        # Handle the major asteroids that were intentionally dropped before N-body
         # propagation. Use asteroid SPK IDs to avoid name/number ambiguity where
         # "1" resolves to Mercury barycenter instead of Ceres.
         spice_simstas = []
@@ -1116,7 +1344,7 @@ class SSOLocator(Locator):
                     len(spice_simstas),
                 )
 
-        # Merge n-body and SPICE results
+        # Merge N-body and SPICE results
         all_simstas = list(simstas) + spice_simstas
 
         # Convenience: Collect the designations of the FOVs and objects
@@ -1214,39 +1442,27 @@ class SSOLocator(Locator):
                 overwrite=overwrite,
                 spins=spin_models,
                 lunar_elong=lunar_elong,
+                add_obsid=add_obsid,
+                drop_obsindex=drop_obsindex,
             )
-            if add_obsid:
-                # Add the observer designations to the ephemerides
-                # Use NumPy array indexing instead of slow .apply()
-                obsindex_arr = np.array(obsindex)
-                eph["obsid"] = obsindex_arr[eph["obsindex"].values]
-            if drop_obsindex:
-                eph.drop(columns=["obsindex"], inplace=True)
 
             self.eph = eph
             self.eph_obsindex = obsindex
 
         else:
-            Warning("No valid FOV states for ephemeris calculation.")
+            logger.warning("No valid FOV states for ephemeris calculation.")
             self.eph = None
             self.eph_obsindex = None
 
-    @cached_property
+    @property
     def eph_obsids(self):
         """Get the observer designations for the ephemerides.
 
         Useful as `self.eph["obsid"] = self.eph_obsids`
         """
-        try:
-            # Use NumPy array indexing instead of slow .apply()
-            obsindex_arr = np.array(self.eph_obsindex)
-            return obsindex_arr[self.eph["obsindex"].values]
-        except KeyError:
-            # if obsindex is dropped in calc_ephems()
-            return np.array(self.eph["obsid"])
-
-    def world2pix():
-        pass
+        if "obsid" in self.eph:
+            return self.eph["obsid"].to_numpy(copy=True)
+        return np.asarray(self.eph_obsindex)[self.eph["obsindex"].to_numpy()]
 
 
 def _calc_ephem(
@@ -1433,6 +1649,9 @@ def calc_ephems(
     overwrite=False,
     spins=None,
     lunar_elong=True,
+    *,
+    add_obsid=False,
+    drop_obsindex=False,
     **kwargs,
 ):
     """Calculate ephemerides for the objects in the FOV.
@@ -1491,6 +1710,11 @@ def calc_ephems(
         If `True`, add the ``"lunar_elong"`` column (Target-Observer-Moon
         angle in degrees). Default is `True`.
 
+    add_obsid, drop_obsindex : bool, optional
+        Include observer designations and omit the integer observer index,
+        respectively, in both the returned and saved ephemerides.
+        Both default to `False`.
+
     **kwargs : dict, optional
         Additional keyword arguments to pass to `pandas.DataFrame.to_parquet()`.
 
@@ -1514,12 +1738,11 @@ def calc_ephems(
             The solar elongation angles (Target-Observer-Sun) in degrees, in the
             range ``[0, 180]``.
         - elong_lead :
-            Boolean leading/trailing flag. For non-degenerate geometry,
-            ``True`` means that the target is at increasing observer-centered
-            ecliptic longitude from the Sun (leading), and ``False`` means
-            decreasing longitude (trailing). If the Sun and target are exactly
-            collinear in ecliptic longitude, the direction is undefined and
-            ``False`` is returned.
+            Boolean leading/trailing flag. ``True`` means that the target is
+            west of the Sun in RA as seen from the observer,
+            ``wrap180(RA_target - RA_sun) < 0`` (morning sky; the target rises
+            before the Sun). This matches the Horizons "/L" flag. ``False``
+            matches "/T".
         - lunar_elong :
             The lunar elongation angles (Target-Observer-Moon) in degrees, in
             the range ``[0, 180]``. Only if `lunar_elong` is `True`.
@@ -1577,7 +1800,7 @@ def calc_ephems(
         )
         eph["obsindex"] = idx
         if add_jds:
-            eph["jd_tdb"] = _simulstates.jd
+            eph["jd_tdb"] = jd2float(_simulstates.jd)
         obsids.append(_simulstates.fov.observer.desig)
         dfs.append(eph)
 
@@ -1589,6 +1812,11 @@ def calc_ephems(
 
     if sort_by is not None:
         dfs = dfs.sort_values(["obsindex"] + sort_by).reset_index(drop=True)
+
+    if add_obsid:
+        dfs["obsid"] = np.asarray(obsids)[dfs["obsindex"].to_numpy()]
+    if drop_obsindex:
+        dfs.drop(columns=["obsindex"], inplace=True)
 
     if output is not None:
         output = Path(output)

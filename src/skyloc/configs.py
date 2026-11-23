@@ -76,6 +76,9 @@ KETE_SBDB2KETECOLS = {
     "w": "peri_arg",
     "tp": "peri_time",
     "om": "lon_node",
+    # SBDB "n" is the mean motion (deg/day). Renamed so it is never read as the
+    # exponent n of the non-gravitational radial law.
+    "n": "mean_motion",
     "pdes": "desig",
 }
 

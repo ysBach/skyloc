@@ -10,10 +10,13 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pqfilt
+import pyarrow as pa
+import pyarrow.parquet as pq
 from numpy.typing import ArrayLike
 
-from ._kete_import import kete, require_kete
-from ._util import parse_frame
+from ._kete_import import KETE_GE_3_3, kete, require_kete
+from ._util import jd2float, parse_frame
 from .statevec import make_kete_state
 
 __all__ = [
@@ -23,6 +26,85 @@ __all__ = [
     "make_cone_fov",
     "make_omni_fov",
 ]
+
+
+_VEC_COLS = {
+    "obs_pos": ("obs_x", "obs_y", "obs_z"),
+    "obs_vel": ("obs_vx", "obs_vy", "obs_vz"),
+    "pointing": ("pointing_x", "pointing_y", "pointing_z"),
+    **{f"corner{i}": tuple(f"corner{i}_{c}" for c in "xyz") for i in range(4)},
+}
+_FOV_SCHEMA = pa.schema(
+    [
+        ("fov_type", pa.string()),
+        ("obs_desig", pa.string()),
+        ("obs_jd", pa.float64()),
+        ("obs_center", pa.int64()),
+        *((col, pa.float64()) for col in _VEC_COLS["obs_pos"] + _VEC_COLS["obs_vel"]),
+        *((col, pa.float64()) for col in _VEC_COLS["pointing"]),
+        ("angle", pa.float64()),
+        *((col, pa.float64()) for i in range(4) for col in _VEC_COLS[f"corner{i}"]),
+    ]
+)
+
+
+def _fov_to_row(fov) -> dict:
+    """Convert one supported kete FOV to a row of `_FOV_SCHEMA`."""
+    if isinstance(fov, kete.ConeFOV):
+        fov_type = "cone"
+    elif isinstance(fov, kete.RectangleFOV):
+        fov_type = "rectangle"
+    elif isinstance(fov, kete.OmniDirectionalFOV):
+        fov_type = "omni"
+    else:
+        raise TypeError(
+            "FOVCollection.save supports ConeFOV, RectangleFOV, and "
+            f"OmniDirectionalFOV only, got {type(fov).__name__}."
+        )
+    obs = fov.observer
+    row = dict.fromkeys(_FOV_SCHEMA.names, np.nan)
+    row.update(
+        fov_type=fov_type,
+        obs_desig=str(obs.desig),
+        obs_jd=jd2float(obs.jd),
+        obs_center=int(obs.center_id),
+    )
+    vectors = {"obs_pos": obs.pos, "obs_vel": obs.vel}
+    if fov_type != "omni":
+        vectors["pointing"] = fov.pointing
+    if fov_type == "cone":
+        row["angle"] = float(fov.angle)
+    elif fov_type == "rectangle":
+        vectors.update({f"corner{i}": c for i, c in enumerate(fov.corners)})
+    for key, vec in vectors.items():
+        row.update(zip(_VEC_COLS[key], (float(v) for v in vec.as_ecliptic)))
+    return row
+
+
+def _row_to_fov(row):
+    """Build a kete FOV from one row written by `FOVCollection.save`."""
+
+    def vec(key):
+        return kete.Vector(
+            [getattr(row, col) for col in _VEC_COLS[key]], kete.Frames.Ecliptic
+        )
+
+    observer = kete.State(
+        row.obs_desig,
+        row.obs_jd,
+        vec("obs_pos"),
+        vec("obs_vel"),
+        center_id=int(row.obs_center),
+    )
+    if row.fov_type == "cone":
+        return kete.ConeFOV(vec("pointing"), row.angle, observer)
+    if row.fov_type == "rectangle":
+        return kete.RectangleFOV.from_corners(
+            [vec(f"corner{i}") for i in range(4)], observer
+        )
+    if row.fov_type == "omni":
+        return kete.OmniDirectionalFOV(observer)
+    raise ValueError(f"Unknown fov_type {row.fov_type!r}.")
 
 
 class FOVCollection:
@@ -73,9 +155,9 @@ class FOVCollection:
                 desig = fov.observer.desig
                 self.fov_desigs.append(desig)
                 self._desig_index[desig] = i
-                self.fov_jds.append(fov.observer.jd)
+                self.fov_jds.append(jd2float(fov.observer.jd))
             self.fov_desigs = np.asarray(self.fov_desigs)
-            self.fov_jds = np.asarray(self.fov_jds)
+            self.fov_jds = np.asarray(self.fov_jds, dtype=float)
         else:
             try:
                 fov_desigs = list(fov_desigs)
@@ -89,7 +171,9 @@ class FOVCollection:
                 raise ValueError("Length of fov_desigs must match the length of fovs.")
 
             self.fov_desigs = np.asarray(fov_desigs)
-            self.fov_jds = np.asarray([fov.observer.jd for fov in self.fovarr])
+            self.fov_jds = np.asarray(
+                [jd2float(fov.observer.jd) for fov in self.fovarr], dtype=float
+            )
             self._desig_index = {str(desig): i for i, desig in enumerate(fov_desigs)}
 
     def __getitem__(self, item):
@@ -163,58 +247,124 @@ class FOVCollection:
 
         return fovmask
 
-    def save(self, filename, overwrite=False):
-        """Save the FOVCollection.
+    def save(self, filename, overwrite=False, compression="zstd"):
+        """Save the FOVCollection to a Parquet file.
 
         Parameters
         ----------
         filename : str or Path
-            Path to save the FOVCollection.
+            Path of the Parquet file.
 
         overwrite : bool, optional
             If True, overwrite the existing file. If False (default),
             raises FileExistsError if the file already exists.
 
+        compression : str, optional
+            The compression to use for saving the parquet file (see
+            `pyarrow.parquet.write_table` for details). Default is ``"zstd"``.
+
+        Raises
+        ------
+        TypeError
+            If a FOV is not a `kete.ConeFOV`, `kete.RectangleFOV`, or
+            `kete.OmniDirectionalFOV`.
+
         Notes
         -----
-        It only saves `self.fovlist`, by using `kete.fov.FOVList.save()`. Since
-        `FOVCollection` can be initiated solely from `FOVList`, it is used to
-        be loaded back.
+        The file has one row per FOV and does not depend on the kete version.
+        All vectors are in the ecliptic frame, one float64 column per
+        component:
+
+        - ``desig`` (str): `fov_desigs`.
+        - ``fov_type`` (str): ``"cone"``, ``"rectangle"``, or ``"omni"``.
+        - ``obs_desig`` (str), ``obs_jd`` (TDB JD), ``obs_center`` (int64,
+          NAIF ID of the observer state center).
+        - ``obs_x``, ``obs_y``, ``obs_z`` (au) and ``obs_vx``, ``obs_vy``,
+          ``obs_vz`` (au/day): observer state.
+        - ``pointing_x``, ``pointing_y``, ``pointing_z``: FOV center
+          direction. NaN for ``"omni"``.
+        - ``angle`` (deg): cone radius. NaN unless ``"cone"``.
+        - ``corner{0-3}_{x,y,z}``: rectangle corner directions. NaN unless
+          ``"rectangle"``.
+
+        The file metadata ``skyloc.fov.frame`` is ``ecliptic``.
         """
         filepath = Path(filename)
-        if filepath.exists():
-            if not overwrite:
-                raise FileExistsError(
-                    f"File '{filename}' already exists. Use overwrite=True to replace."
-                )
-            filepath.unlink()
-        self.fovlist.save(str(filename))
+        if filepath.exists() and not overwrite:
+            raise FileExistsError(
+                f"File '{filename}' already exists. Use overwrite=True to replace."
+            )
+        rows = [_fov_to_row(fov) for fov in self.fovarr]
+        table = pa.Table.from_pylist(rows, schema=_FOV_SCHEMA).append_column(
+            "desig", pa.array([str(d) for d in self.fov_desigs], type=pa.string())
+        )
+        table = table.select(["desig", *_FOV_SCHEMA.names]).replace_schema_metadata(
+            {b"skyloc.fov.frame": b"ecliptic"}
+        )
+        pq.write_table(
+            table,
+            filepath,
+            use_dictionary=["desig", "fov_type", "obs_desig"],
+            compression=compression,
+        )
 
     @classmethod
-    def load(cls, filename):
-        """Load the FOVCollection from a file.
+    def load(cls, filename, filters=None):
+        """Load a FOVCollection saved by `FOVCollection.save`.
 
         Parameters
         ----------
-        filename : str
-            Path to the file containing the saved FOVList
+        filename : str or Path
+            Path of the Parquet file.
+
+        filters : str, list, or None, optional
+            Row filter passed to ``pqfilt.read``, e.g.,
+            ``"obs_jd > 2461200.5"`` or ``"desig in fov001,fov002"``.
+            Default is `None` (all rows).
 
         Returns
         -------
         FOVCollection
-            A new FOVCollection instance loaded from the file
+            A new FOVCollection with the saved FOVs and `fov_desigs`.
+
+        Raises
+        ------
+        ValueError
+            If a Parquet file does not have the columns and the frame metadata
+            that `FOVCollection.save` writes.
 
         Notes
         -----
-        This is a class method that can be called as FOVCollection.load(filename).
-        It loads the FOVList from the file and creates a new FOVCollection instance.
+        With kete_ipac (v1.x), a file written by ``kete.fov.FOVList.save`` (not
+        Parquet) is also read, and `filters` must be `None` for it.
         """
         require_kete()
-        _fovl = kete.fov.FOVList.load(filename)
-        return cls(_fovl)
+        with open(filename, "rb") as stream:
+            is_parquet = stream.read(4) == b"PAR1"
+        if not is_parquet:
+            if KETE_GE_3_3 or filters is not None:
+                raise ValueError(
+                    f"'{filename}' is not a Parquet file written by FOVCollection.save."
+                )
+            return cls(kete.fov.FOVList.load(str(filename)))
+        schema = pq.read_schema(filename)
+        missing = {"desig", *_FOV_SCHEMA.names} - set(schema.names)
+        if missing:
+            raise ValueError(
+                f"'{filename}' is not a file written by FOVCollection.save: "
+                f"missing columns {sorted(missing)}."
+            )
+        if (schema.metadata or {}).get(b"skyloc.fov.frame") != b"ecliptic":
+            raise ValueError(
+                f"'{filename}' has no 'skyloc.fov.frame' = 'ecliptic' metadata, "
+                "so the frame of its vectors is unknown."
+            )
+        df = pqfilt.read(filename, filters=filters)
+        fovs = [_row_to_fov(row) for row in df.itertuples(index=False)]
+        return cls(fovs, fov_desigs=df["desig"].to_numpy())
 
 
-def make_fovlist(fovs, output=None, overwrite=False, sort=False):
+def make_fovlist(fovs, sort=False):
     """Convenience function to create a `kete.FOVList` object from an iterable of
     `kete.FOV` objects.
 
@@ -225,13 +375,6 @@ def make_fovlist(fovs, output=None, overwrite=False, sort=False):
     ----------
     fovs : iterable of `kete.FOV`
         An iterable of FOV objects.
-
-    output : path-like, optional
-        If provided, the FOVList will be saved to this file.
-
-    overwrite : bool, optional
-        If `True`, overwrite the existing file if it exists.
-        Default is `False`.
 
     sort : bool, optional
         If `True`, the FOVList will be sorted by JD (`kete.fov.FOVList.sort()`).
@@ -251,37 +394,26 @@ def make_fovlist(fovs, output=None, overwrite=False, sort=False):
     Preferred way: use `FOVCollection`.
     """
     require_kete()
-    if output is None:
-        out_exists = False
-    else:
-        out_exists = Path(output).exists()
-        output = str(output)
-
-    if out_exists and not overwrite:
-        # If the output file exists and overwrite is False, load it
-        fovlist = kete.fov.FOVList.load_parquet(str(output))
+    single_fov = isinstance(
+        fovs, (kete.RectangleFOV, kete.ConeFOV, kete.OmniDirectionalFOV)
+    ) or (
+        hasattr(fovs, "observer")
+        and not isinstance(fovs, (list, tuple, np.ndarray, set))
+    )
+    if KETE_GE_3_3:
+        fovlist = [fovs] if single_fov else list(fovs)
         if sort:
-            fovlist.sort()
-        return fovlist, np.asarray(fovs)
+            fovlist.sort(key=lambda f: jd2float(f.observer.jd))
+        return fovlist, np.asarray(fovlist)
 
     if isinstance(fovs, kete.fov.FOVList):
         fovlist = fovs
-    elif isinstance(fovs, (kete.RectangleFOV, kete.ConeFOV, kete.OmniDirectionalFOV)):
+    elif single_fov:
         fovlist = kete.fov.FOVList((fovs,))
     else:
-        try:
-            fovlist = kete.fov.FOVList(tuple(fovs))
-        except Exception:
-            fovlist = kete.fov.FOVList(list(fovs))
-
+        fovlist = kete.fov.FOVList(tuple(fovs))
     if sort:
         fovlist.sort()
-
-    if out_exists or overwrite:
-        fovlist.save_parquet(output)
-        # Just to be sure, load it back for consistency
-        fovlist = kete.fov.FOVList.load_parquet(output)
-
     return fovlist, np.asarray(fovlist)
 
 
@@ -300,10 +432,6 @@ def _fov_observer(
         pos_au = (0.0, 0.0, 0.0)
     if vel_aupd is None:
         vel_aupd = (0.0, 0.0, 0.0)
-    if pos_frame is None:
-        pos_frame = kete.Frames.Ecliptic
-    if vel_frame is None:
-        vel_frame = kete.Frames.Ecliptic
     obssta = make_kete_state(
         state_desig=state_desig,
         jd_tdb=jd_tdb,

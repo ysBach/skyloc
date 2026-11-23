@@ -1,9 +1,11 @@
 """Pytest configuration and fixtures for skyloc tests."""
 
+import kete
 import numpy as np
 import pandas as pd
 import pytest
-import kete
+
+from skyloc.keteutils._kete_import import KETE_GE_3_3
 
 
 # ==============================================================================
@@ -14,7 +16,7 @@ def sample_orb_asteroid():
     """Create a sample orbit DataFrame for a single asteroid (15 Eunomia).
 
     Eunomia is a well-studied S-type asteroid with stable orbital elements.
-    It is NOT one of the "large asteroids" in kete (Ceres, Pallas, Interamnia,
+    It is NOT one of the major asteroids in kete (Ceres, Pallas, Interamnia,
     Hygiea, Vesta), so it behaves like a general SSO.
 
     Elements from JPL SBDB (epoch JD 2461000.5) with full precision:
@@ -41,6 +43,7 @@ def sample_orb_asteroid():
             "PC": [np.nan],
             "A1": [0.0],
             "A2": [0.0],
+            "is_comet": [False],
             "A3": [0.0],
             "DT": [0.0],
         }
@@ -72,6 +75,7 @@ def sample_orb_eros():
             "PC": [np.nan],
             "A1": [0.0],
             "A2": [0.0],
+            "is_comet": [False],
             "A3": [0.0],
             "DT": [0.0],
         }
@@ -82,7 +86,7 @@ def sample_orb_eros():
 def sample_orb_vesta():
     """Create a sample orbit DataFrame for 4 Vesta (a loaded asteroid).
 
-    Vesta is one of the 5 large asteroids loaded by kete as perturbers.
+    Vesta is one of the major asteroids, which kete uses as perturbers.
     This is used to test SPICE replacement functionality.
 
     Elements from JPL SBDB (epoch JD 2461000.5).
@@ -106,6 +110,7 @@ def sample_orb_vesta():
             "PC": [np.nan],
             "A1": [0.0],
             "A2": [0.0],
+            "is_comet": [False],
             "A3": [0.0],
             "DT": [0.0],
         }
@@ -137,6 +142,7 @@ def sample_orb_comet():
             "PC": [0.03],
             "A1": [0.01],
             "A2": [0.005],
+            "is_comet": [True],
             "A3": [0.0],
             "DT": [0.0],
         }
@@ -190,7 +196,9 @@ def sample_fovlist(sample_jd_tdb):
         )
         pointing = kete.Vector.from_lat_lon(0.0, 180.0 + i * 10)
         fovs.append(kete.fov.ConeFOV(observer=observer, pointing=pointing, angle=1.0))
-    return kete.fov.FOVList(fovs)
+    if not KETE_GE_3_3:
+        return kete.fov.FOVList(fovs)
+    return fovs
 
 
 @pytest.fixture

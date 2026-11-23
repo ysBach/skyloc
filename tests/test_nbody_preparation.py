@@ -190,7 +190,7 @@ def test_prepare_nbody_orbits_drop_major_false() -> None:
 
 
 def test_prepare_nbody_orbits_all_major_asteroids() -> None:
-    """A catalog with only SPICE asteroids yields empty nbody_orb and None for models."""
+    """A catalog with only major asteroids yields empty nbody_orb and None for models."""
     vesta = SMALL_BODY_ORBITS.loc[SMALL_BODY_ORBITS["desig"] == "4"].copy()
     ceres = SMALL_BODY_ORBITS.loc[SMALL_BODY_ORBITS["desig"] == "4"].copy()
     vesta.loc[:, "desig"] = "4"
@@ -262,7 +262,7 @@ def test_core_ssolocator_postfilter_nongravs_and_removed_asteroid_safety(
 
 
 def test_core_ssolocator_spin_mapping_original_desig(sample_fovlist) -> None:
-    """Sequence spin models normalize by original row designations including SPICE asteroids."""
+    """Sequence spin models normalize by original row designations including major asteroids."""
     from skyloc.core import SSOLocator
 
     comets = _make_comet_rows()

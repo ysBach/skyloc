@@ -3,15 +3,36 @@ Simple constants and utility functions that has extremely simple dependence on
 kete, and will likely be used throughout many modules.
 """
 
+from ._kete_compat import loaded_objects_with_ids
 from ._kete_import import kete, require_kete
 
 __all__ = [
     "get_kete_loaded_objects",
+    "jd2float",
     "parse_frame",
 ]
 
 # Cache for lazy-loaded kete SPICE objects
 _KETE_CACHE = None
+
+
+def jd2float(time_or_jd):
+    """Convert a Julian date or `kete.Time` to float.
+
+    Parameters
+    ----------
+    time_or_jd : float, int, or `kete.Time`
+        Julian date. kete (>=3.3) returns `kete.Time` from ``FOV.jd`` and
+        ``SimultaneousStates.jd``, where kete_ipac (v1.x) returns float.
+
+    Returns
+    -------
+    float
+        Julian date in the same time scale as the input.
+    """
+    if kete is not None and isinstance(time_or_jd, kete.Time):
+        return float(time_or_jd.jd)
+    return float(time_or_jd)
 
 
 @require_kete
@@ -29,7 +50,7 @@ def get_kete_loaded_objects():
     - 'asteroids': list of asteroid SPK IDs as strings
     - 'asteroids_name': list of asteroid names
 
-    This function defers the kete.spice.loaded_objects() call until first use,
+    This function defers the loaded-objects lookup until first use,
     avoiding network calls (and potential SSL errors) at import time.
     """
     global _KETE_CACHE
@@ -44,7 +65,7 @@ def get_kete_loaded_objects():
     asteroids = []
     asteroids_name = []
 
-    for name, spkid in kete.spice.loaded_objects():
+    for name, spkid in loaded_objects_with_ids():
         if spkid < 0:
             continue
         elif spkid > 20_000_000:
