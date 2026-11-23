@@ -80,9 +80,11 @@ def epoch_jds_from_range(start, stop, step, *, in_tdb=False):
         warnings.simplefilter("ignore", ErfaWarning)
         start_time = Time(start, scale=scale)
         stop_time = Time(stop, scale=scale)
-        duration = stop_time - start_time
-        interval_ratio = duration.to_value(u.s) / step_delta.to_value(u.s)
-        n_intervals = int(np.floor(interval_ratio + 1.0e-12))
+        duration_s = (stop_time - start_time).to_value(u.s)
+        # The output JDs are float64, so a shortfall below one spacing of the
+        # stop JD cannot show in them.
+        tol_s = np.spacing(stop_time.jd) * 86400.0
+        n_intervals = int(np.floor((duration_s + tol_s) / step_delta.to_value(u.s)))
 
         if n_intervals < 0:
             raise ValueError("stop must be later than or equal to start")

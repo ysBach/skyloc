@@ -150,8 +150,6 @@ def get_state_arrays(target, jds, center="sun", frame=None):
     This is a convenience function for numerical operations.
     """
     require_kete()
-    if frame is None:
-        frame = kete.Frames.Ecliptic
     states = get_states(target, jds, center, frame)
 
     pos = np.array([[s.pos[0], s.pos[1], s.pos[2]] for s in states])

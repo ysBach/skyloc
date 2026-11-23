@@ -9,6 +9,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from skyloc.ioutils.ephemeris import (
+    EPH_DTYPES_BASE,
     compact_ephem_parq_cols,
     filter_ephem,
     load_compact_parq_ephem,
@@ -23,6 +24,20 @@ def test_missing_and_zero_roundtrip(factor: int, stored_dtype: str) -> None:
     original = pd.DataFrame({"value": [np.nan, 0.0, -2.0, 3.0]})
     result = parse_compact_ephem(compact_ephem_parq_cols(original, dtypes), dtypes)
     np.testing.assert_allclose(result["value"], original["value"], equal_nan=True)
+
+
+def test_integer_storage_rounds_to_nearest() -> None:
+    """Angles round to the nearest stored step, within the documented precision."""
+    original = pd.DataFrame(
+        {"alpha": [42.0 + 9.9 / 3600], "sky_motion_pa": [-30.0 - 19.9 / 3600]}
+    )
+    result = parse_compact_ephem(compact_ephem_parq_cols(original), EPH_DTYPES_BASE)
+    np.testing.assert_allclose(
+        result["alpha"], original["alpha"], rtol=0, atol=5 / 3600
+    )
+    np.testing.assert_allclose(
+        result["sky_motion_pa"], original["sky_motion_pa"], rtol=0, atol=10 / 3600
+    )
 
 
 def test_float_storage_preserves_zero_even_when_legacy_sentinel_is_zero() -> None:

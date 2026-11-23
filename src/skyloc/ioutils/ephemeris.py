@@ -20,12 +20,12 @@ EPH_DTYPES_BASE : dict
     - ``alpha``: ±5" precision, covers 0-180 deg phase angle
     - ``elong``: ±5" precision, covers 0-180 deg solar elongation
     - ``elong_lead``: boolean leading/trailing flag, stored unchanged
-    - ``r_hel``, ``r_obs``: ±0.02 LD precision, covers 0-65.535 AU
-    - ``racosdec_rate``, ``dec_rate``: ±0.5 mas/min precision, covers ±32.7675 "/min
-    - ``sky_motion``: ±0.5 mas/min precision, 0-65.535 "/min
+    - ``r_hel``, ``r_obs``: float32, relative precision 6e-8 (9 km at 1 AU)
+    - ``racosdec_rate``, ``dec_rate``: float32, relative precision 6e-8
+    - ``sky_motion``: float32, relative precision 6e-8
     - ``sky_motion_pa``: ±10" precision, covers -180 to +180 deg
     - ``sun_target_pa``: ±10" precision, covers -180 to +180 deg
-    - ``vmag``: ±0.25 mmag precision, covers 0-32.76 mag
+    - ``vmag``: float32, relative precision 6e-8 (1 µmag at 20 mag)
 
 DEFAULT_COORD_MAP : dict
     Default coordinate column mapping for HEALPix encoding. Maps coordinate
@@ -51,7 +51,7 @@ from pqfilt import (
     FilterExpr,
     NotExpr,
     OrExpr,
-    parse_expression,
+    to_ast,
     to_pyarrow_expr,
 )
 
@@ -93,22 +93,11 @@ __all__ = [
 #   - alpha: ±5" precision, covers 0-180 deg phase angle
 #   - elong: ±5" precision, covers 0-180 deg solar elongation
 #   - elong_lead: boolean leading/trailing flag, stored unchanged
-#   - r_hel, r_obs: 1.e-3au=±0.2 LD precision (~±75_000 km), covers 0-65.535 AU
-#   - racosdec_rate, dec_rate: ±0.5 mas/min precision, covers ±32.7675 "/min
-#   - sky_motion: ±0.5 mas/min precision, covers 0-65.535 "/min
+#   - r_hel, r_obs: float32, relative precision 6e-8 (9 km at 1 AU)
+#   - racosdec_rate, dec_rate: float32, relative precision 6e-8
+#   - sky_motion: float32, relative precision 6e-8
 #   - sky_motion_pa, sun_target_pa: ±10" precision, covers -180 to +180 deg
-#   - vmag: ±0.25 mmag precision, covers 0-32.76 mag
-# EPH_DTYPES_BASE = {
-#     "alpha": (360, "uint16", 65535, "float64"),
-#     "r_hel": (1000, "uint16", 0, "float64"),
-#     "r_obs": (1000, "uint16", 0, "float64"),
-#     "racosdec_rate": (1000, "int16", 0, "float64"),
-#     "dec_rate": (1000, "int16", 0, "float64"),
-#     "sky_motion": (1000, "uint16", 0, "float64"),
-#     "sky_motion_pa": (180, "int16", 32767, "float64"),
-#     "sun_target_pa": (180, "int16", 32767, "float64"),
-#     "vmag": (2000, "uint16", 0, "float64"),
-# }
+#   - vmag: float32, relative precision 6e-8 (1 µmag at 20 mag)
 EPH_DTYPES_BASE = {
     "alpha": (360, "uint16", 65535, "float64"),
     "elong": (360, "uint16", 65535, "float64"),
@@ -362,6 +351,10 @@ def compact_ephem_parq_cols(
             # numeric sentinel would collide with valid values such as zero.
             scaled[invalid] = np.nan
         else:
+            # Round floats to the nearest integer. The integer cast alone
+            # truncates.
+            if np.issubdtype(scaled.dtype, np.floating):
+                scaled = np.rint(scaled)
             scaled[invalid] = navalue
 
         # Drop original column and create new compacted column
@@ -503,33 +496,9 @@ def parse_compact_ephem(
 
 def _normalize_filters(filters: str | list | _FilterNode | None) -> _FilterNode | None:
     """Normalize legacy tuple filters while retaining pqfilt expression trees."""
-    if filters is None:
+    if filters is None or (isinstance(filters, list) and not filters):
         return None
-    if isinstance(filters, str):
-        return parse_expression(filters)
-    if isinstance(filters, (FilterExpr, AndExpr, OrExpr, NotExpr)):
-        return filters
-    if not isinstance(filters, list):
-        raise TypeError(
-            "filters must be a pqfilt string, expression tree, list, or None"
-        )
-    if not filters:
-        return None
-
-    groups = filters if isinstance(filters[0], list) else [filters]
-    branches = []
-    for group in groups:
-        if not isinstance(group, list) or not group:
-            raise ValueError("Each filter group must be a non-empty list of 3-tuples")
-        children = []
-        for item in group:
-            if not isinstance(item, tuple) or len(item) != 3:
-                raise ValueError(
-                    f"Each filter must be a 3-tuple (col, op, val), got {item!r}"
-                )
-            children.append(FilterExpr(*item))
-        branches.append(children[0] if len(children) == 1 else AndExpr(tuple(children)))
-    return branches[0] if len(branches) == 1 else OrExpr(tuple(branches))
+    return to_ast(filters)
 
 
 def _filter_leaves(node: _FilterNode) -> Iterator[FilterExpr]:

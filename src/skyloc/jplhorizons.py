@@ -10,20 +10,12 @@ from astropy import units as u
 from astropy.table import Table, vstack
 
 from .configs import HORIZONS_DEPOCHS, PKG_PATH
+from .geometry import wrap180
 from .keteutils import is_spk_loaded, parse_frame
 from .keteutils._kete_import import kete, require_kete
 from .utils import tdb2utc
 
 logger = logging.getLogger(__name__)
-
-
-def iterator(it):
-    try:
-        from tqdm import tqdm
-
-        return tqdm(it)
-    except ImportError:
-        return it
 
 
 # Raw Horizons ephemeris column -> skyloc normalized column name.
@@ -51,11 +43,6 @@ HORIZONS_RAW_TO_NORMALIZED = {
 }
 
 
-def _wrap_pm180_deg(angle):
-    """Wrap angle(s) in degrees to the [-180, 180) range."""
-    return (angle + 180.0) % 360.0 - 180.0
-
-
 def _horizons_ephemerides_to_compare(eph):
     """Convert a Horizons ephemerides table to skyloc's comparison schema."""
     colmaps = HORIZONS_RAW_TO_NORMALIZED
@@ -71,7 +58,7 @@ def _horizons_ephemerides_to_compare(eph):
     if "sun_target_pa" in eph2compare.columns:
         # Horizons delivers sunTargetPA in [0, 360). Wrap to [-180, 180) to
         # match skyloc's signed East-of-North convention.
-        eph2compare["sun_target_pa"] = _wrap_pm180_deg(eph2compare["sun_target_pa"])
+        eph2compare["sun_target_pa"] = wrap180(eph2compare["sun_target_pa"])
 
     return eph2compare
 
@@ -232,11 +219,12 @@ def horizons_vector(
     Parameters
     ----------
     epochs : scalar, list-like, or dictionary
-        Either a list of epochs in JD or MJD format or a dictionary defining a
+        A numeric TDB Julian date, a sequence of TDB Julian dates in the
+        desired output order, or a dictionary defining a
         range of times and dates; the range dictionary has to be of the form
         {``'start'``: 'YYYY-MM-DD [HH:MM:SS]', ``'stop'``: 'YYYY-MM-DD
         [HH:MM:SS]', ``'step'``: 'n[y|d|m|s]'}. Epoch timescales should be TDB
-        for vector queries. If `None` (default), the current time is used.
+        for vector queries. If `None`, Horizons uses the current time.
         If `obsid` and `location` are available as loaded SPK **and**
         `try_spice` is `True`, `epochs` must be in JD (units of days).
 
@@ -279,8 +267,7 @@ def horizons_vector(
 
     aberrations : {'geometric', 'astrometric', 'apparent'}, optional
         Aberrations to be accounted for.
-        Ignored if `obsid` and `location` are available as loaded SPK **and**
-        `try_spice` is `True` (result must be corresponding to ``'geometric'``).
+        The local Kete shortcut always returns a geometric state.
         Use ``"astrometric"`` to include light-time correction and thus to compare
         kete results against Horizons.
         Default is ``'geometric'``.
@@ -317,10 +304,11 @@ def horizons_vector(
         (position and velocity), on top of the full table. Default is `False`.
 
     try_spice : bool, optional
-        If `True`, attempt to use SPICE kernels to avoid query by parsing
-        `obsid` and `location`. This can provide faster results for major
-        bodies with loaded SPK (see `skyloc.KETE_LOADED_SPKS` and
-        `is_spk_loaded`). Default is `False`.
+        If `True`, try local Kete kernels for named or numbered bodies at
+        explicit Julian dates in the ecliptic or equatorial frame. An
+        explicit `id_type`, a `location` other than `None`, ``"@..."`` or
+        ``"500@..."``, or extra Horizons options select the remote service.
+        Default is `False`.
 
     spin : `~skyloc.geometry.Pole` or `~skyloc.geometry.IAUSpin`, optional
         If provided, append sub-solar and sub-observer latitude columns. A
@@ -345,6 +333,7 @@ def horizons_vector(
     vel : numpy.ndarray, optional
         The velocity vector in au/day or km/s, if `return_arr` is `True`.
     """
+
     if spin is not None:
         if refplane == "body":
             raise ValueError('refplane="body" is not supported with spin geometry.')
@@ -362,17 +351,34 @@ def horizons_vector(
 
     from astroquery.jplhorizons import Horizons
 
-    is_loaded_obs, _obsid = is_spk_loaded(obsid)
-    is_loaded_loc, _locid = is_spk_loaded(location)
+    explicit_jds = epochs is not None and not isinstance(epochs, (str, dict))
+    if explicit_jds:
+        epochs = np.atleast_1d(epochs)
+    use_spice = False
+    if (
+        try_spice
+        and kete is not None
+        and explicit_jds
+        and id_type is None
+        and isinstance(obsid, str)
+        # Horizons reads a bare "399" as an observatory site, not a body center.
+        and (
+            location is None
+            or (isinstance(location, str) and location.startswith(("@", "500@")))
+        )
+        and refplane in ("earth", "ecliptic")
+        and not kwargs
+    ):
+        is_loaded_obs, _obsid = is_spk_loaded(obsid)
+        is_loaded_loc, _locid = is_spk_loaded("@10" if location is None else location)
+        use_spice = is_loaded_obs and is_loaded_loc
 
-    if try_spice and is_loaded_obs and is_loaded_loc:
-        require_kete()
+    if use_spice:
         logger.debug("Using SPICE kernels for %s @ %s", obsid, location)
         # Do not query at all
         _frame = parse_frame({"ecliptic": "Ecliptic", "earth": "Equatorial"}[refplane])
         pos = []
         vel = []
-        vecs = {c: [] for c in ["x", "y", "z", "range", "vx", "vy", "vz", "range_rate"]}
         for _jd in epochs:
             _sta = kete.spice.get_state(_obsid, _jd, _locid, _frame)
             pos.append(_sta.pos)
@@ -401,23 +407,23 @@ def horizons_vector(
     else:
         horkw = dict(id=obsid, location=location, id_type=id_type)
         # if epochs is iterable, split it into chunks of size `depochs`.
-        if isinstance(epochs, (str, dict)):
+        if not explicit_jds:
             obj = Horizons(epochs=epochs, **horkw)
             vecs = obj.vectors(aberrations=aberrations, refplane=refplane, **kwargs)
-        elif hasattr(epochs, "__iter__"):
+        else:
             vecs = []
             for i in range(0, len(epochs), depochs):
                 _epochs = epochs[i : i + depochs]
-                obj = Horizons(epochs=_epochs, **horkw)
+                # Horizons returns each epoch list sorted, so restore the
+                # input order.
+                order = np.argsort(_epochs, kind="stable")
+                obj = Horizons(epochs=_epochs[order], **horkw)
                 vec = obj.vectors(aberrations=aberrations, refplane=refplane, **kwargs)
+                vec = vec[np.argsort(order)]
                 vec["tdb_in"] = _epochs
                 # ^^^^^^^^^^^ add exact input values ("datetime_jd" may slightly differ)
                 vecs.append(vec)
             vecs = vstack(vecs)
-        else:
-            raise TypeError(
-                f"`epochs` must be str, dict, or iterable; got {type(epochs)}"
-            )
 
     if spice_units:
         # Convert to SPICE units (km and km/s)
@@ -437,13 +443,29 @@ def horizons_vector(
     if spin is not None:
         from .geometry import calc_subpoints
 
+        if "tdb_in" in vecs.colnames:
+            subpoint_times = np.asarray(vecs["tdb_in"], dtype=float)
+        else:
+            datetime_jd = vecs["datetime_jd"]
+            if getattr(datetime_jd, "unit", None) is None:
+                subpoint_times = np.asarray(datetime_jd, dtype=float)
+            else:
+                subpoint_times = np.asarray(datetime_jd.to_value(u.day), dtype=float)
+        sun_epochs = epochs
+        sun_aberrations = aberrations
+        if aberrations != "geometric" and not use_spice:
+            # The vectors show the target at the reception epoch minus the
+            # light time, so the spin and the Sun vector use that epoch.
+            subpoint_times = subpoint_times - vecs["lighttime"].to(u.day).value
+            sun_epochs = subpoint_times
+            sun_aberrations = "geometric"
         sun_vecs = horizons_vector(
-            epochs=epochs,
+            epochs=sun_epochs,
             obsid=obsid,
             location="@10",
             id_type=id_type,
             depochs=depochs,
-            aberrations=aberrations,
+            aberrations=sun_aberrations,
             refplane=refplane,
             spice_units=spice_units,
             invert=False,
@@ -457,14 +479,6 @@ def horizons_vector(
                 [table[column].to(u.au).value for column in ("x", "y", "z")]
             )
 
-        if "tdb_in" in vecs.colnames:
-            subpoint_times = np.asarray(vecs["tdb_in"], dtype=float)
-        else:
-            datetime_jd = vecs["datetime_jd"]
-            if getattr(datetime_jd, "unit", None) is None:
-                subpoint_times = np.asarray(datetime_jd, dtype=float)
-            else:
-                subpoint_times = np.asarray(datetime_jd.to_value(u.day), dtype=float)
         subpoints = calc_subpoints(
             object_to_sun=-_position_array(sun_vecs),
             object_to_observer=-_position_array(vecs),
@@ -523,11 +537,10 @@ def horizonsvec2ketestate(vec, desigs=None, frame=None, center_id=10, invert=Fal
 
     Returns
     -------
-    states : `~kete.SimultaneousStates`
-        The `kete` state vector object.
+    states : list of `~kete.State`
+        One state per vector row.
     """
-    if frame is None:
-        frame = kete.Frames.Ecliptic
+    frame = kete.Frames.Ecliptic if frame is None else parse_frame(frame)
     if desigs is None:
         desigs = vec["targetname"]
     # Convert to Kete State objects
@@ -538,15 +551,16 @@ def horizonsvec2ketestate(vec, desigs=None, frame=None, center_id=10, invert=Fal
         pos = -pos
         vel = -vel
 
+    epochs = vec["tdb_in"] if "tdb_in" in vec.colnames else vec["datetime_jd"]
     return [
         kete.State(
             desig=d,
             jd=t,
-            pos=kete.Vector(p, frame=parse_frame(frame)),
-            vel=kete.Vector(v, frame=parse_frame(frame)),
+            pos=kete.Vector(p, frame=frame),
+            vel=kete.Vector(v, frame=frame),
             center_id=center_id,
         )
-        for d, p, v, t in zip(desigs, pos, vel, vec["tdb_in"])
+        for d, p, v, t in zip(desigs, pos, vel, epochs)
     ]
 
 

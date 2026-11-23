@@ -1,9 +1,11 @@
 """Tests for the ``calc-ephem`` CLI."""
 
 import pandas as pd
+import pytest
 from click.testing import CliRunner
 
 import skyloc.cli.calc_ephem as calc_ephem_mod
+from skyloc.cli._ephem_common import epoch_jds_from_range
 from skyloc.cli.calc_ephem import calc_ephem_cli
 from skyloc.geometry import IAUSpin, Pole
 
@@ -266,3 +268,20 @@ def test_calc_ephem_cli_plot_uses_local_axis_defaults(tmp_path, monkeypatch):
     assert "longitude" in captured["axis_configs"]
     assert "sub_lat" in captured["axis_configs"]
     assert captured["output_html"] == str(plot_path)
+
+
+@pytest.mark.parametrize(
+    ("stop", "step", "n_epochs"),
+    [
+        ("2025-01-01T00:00:10", "1s", 11),
+        ("2025-01-01T01:00:00", "1s", 3601),
+        ("2025-01-01T00:00:10.5", "1s", 11),
+        ("2025-01-11T00:00:00", "1d", 11),
+        ("2025-01-02T00:00:00", "1h", 25),
+    ],
+)
+def test_epoch_jds_from_range_counts_inclusive_epochs(stop, step, n_epochs):
+    """Every step from start up to and including stop is an epoch."""
+    count, jds = epoch_jds_from_range("2025-01-01T00:00:00", stop, step)
+    assert count == n_epochs
+    assert len(jds) == n_epochs

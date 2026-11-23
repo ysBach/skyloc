@@ -80,24 +80,6 @@ def _iau_hg_model(alpha, gpar):
     phi1 = w * phi1_s + (1.0 - w) * phi1_l
     phi2 = w * phi2_s + (1.0 - w) * phi2_l
 
-    # intensity = np.empty(n, dtype=np.float64)
-    # onemgpar = 1.0 - gpar
-    # phi1 = np.empty(n, dtype=np.float64)
-    # phi2 = np.empty(n, dtype=np.float64)
-    #     w = np.exp(-90.56 * tah * tah)
-    #     # smooth (s) and linear (l) components
-    #     phi1_s = 1.0 - 0.986 * fa
-    #     phi2_s = 1.0 - 0.238 * fa
-    #     phi1_l = np.exp(-3.332 * np.power(tah, 0.631))
-    #     phi2_l = np.exp(-1.862 * np.power(tah, 1.218))
-
-    #     # mix them
-    #     # intensity[i] = gpar[i] * (w * phi1_s + (1.0 - w) * phi1_l) + onemgpar[i] * (
-    #     #     w * phi2_s + (1.0 - w) * phi2_l
-    #     # )
-    #     phi1[i] = w * phi1_s + (1.0 - w) * phi1_l
-    #     phi2[i] = w * phi2_s + (1.0 - w) * phi2_l
-
     intensity = (1.0 - gpar) * phi1 + gpar * phi2
     return intensity
 

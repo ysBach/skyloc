@@ -48,11 +48,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `pqfilt>=0.4.0` is required.
+- The `kete_ipac` extra requires kete_ipac >= 1.1.3. Older kete_ipac (v1.x)
+  is rejected at import.
+- `locator_twice` and `SSOLocator.propagate_n_body` default to `jd0=None`
+  (was `np.mean`). `None` reuses existing states at their own epoch.
+  Without states, the start epoch is the earliest FOV epoch with kete
+  (>=3.3), and `(min + max) / 2` of the FOV epochs with kete_ipac (v1.x).
+  `calc-ephem` uses the same rule.
 - Time-scale conversion uses Astropy/ERFA instead of a SPICE leap-seconds
   kernel. At J2000 noon UTC, ET changes from 64.183927 s to 64.183901 s.
 - Regenerate these files: floating-point compact ephemerides that stored
   missing values as numeric sentinels, and state caches of near-parabolic
   orbits made with an affected Kete version.
+- `elong_lead` now means that the target is west of the Sun in RA (morning
+  sky), the same as the Horizons "/L" flag. Before, it was True for a target
+  east of the Sun in ecliptic longitude. No tagged release had that meaning.
+
+### Removed
+
+- `Locator.fov_static_check`, a stub that did nothing. `StarLocator` keeps
+  its own `fov_static_check`.
+- `keteutils.horizonscov2elems`, an empty function.
+- `keteutils.DEFAULT_SPICE_PLANETS`, an unused list.
+- `filter_stderr_kete_loaded_asteroids`, which could not filter Kete's
+  native stderr messages.
+- `make_fovlist(output=..., overwrite=...)`. `output` only raised
+  `NotImplementedError`; use `FOVCollection.save`.
+- `KETE_PLANETS` fields `spkid` and `barycenter`. The new field
+  `spice_target` holds the default SPICE target of each planet.
 
 ### Fixed
 
@@ -66,8 +89,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returning zero vectors.
 - `SSOLocator`: empty FOVs return early, caches use only the selected orbit
   rows, and `fov_state_check` raises on SPICE failures instead of logging them.
+- `SSOLocator.propagate_n_body(output=...)`: states loaded from an existing
+  file keep the file epoch. An explicit `jd0` that differs from it by
+  `jd0_tol` or more raises `ValueError`.
 - Solar interpolation uses both neighboring samples and raises outside the
   source range. Image normalization no longer overflows at the float32 maximum.
+- `calc-ephem` with kete_ipac (v1.x): every epoch used one 2-body step from
+  the middle epoch, with errors of 22,730 km for 433 Eros over ±180 days.
+  The FOV check now uses the kete_ipac default `dt_limit` (3 days).
+- `calc-ephem` ranges with short steps lost the last epoch: 10 s with
+  `--step 1s` gave 10 epochs, not 11.
+- Default SPICE planets: Mars to Pluto were missing with kete (>=3.3),
+  because the loaded kernels have no 499-999. They are now the barycenters
+  4-9.
+- Numbered asteroids 199, 299, ..., 999 were renamed to planets (e.g., "499"
+  to "mars"), so the locators dropped them. `map_spice_name_to_desig` no
+  longer maps bare planet NAIF IDs.
+- `horizons_vector(try_spice=True)`: a bare `location="399"` (an observatory
+  site in Horizons) returned the geocenter. Only `None`, `"@..."`, and
+  `"500@..."` use the local kernels now.
+- `horizons_vector(spin=...)` with light-time correction: the spin and the
+  Sun vector now use the target epoch, not the reception epoch.
+- `fetch_orb(update_output=...)`: a changed object that fails the reliability
+  filter no longer keeps its old row. The file is replaced only after a
+  complete write. SBDB queries are no longer cached in memory.
+- `get_solspect(wl_knots)`: the metadata `bin_width_nm` and
+  `sampling_interval_nm` describe the source, so they are renamed
+  `source_bin_width_nm` and `source_sampling_interval_nm`.
+- `fetch_orb` without `A1`, `A2`, `A3`, or `DT` fields raised `KeyError`.
+  Absent columns now count as zero in `m_ng`.
+- Compact ephemerides round angles to the nearest stored step, so `alpha`,
+  `elong`, and `lunar_elong` keep ±5" and the position angles ±10".
+  The integer cast truncated them before.
 
 ## [0.3.1] - 2026-06-15
 
