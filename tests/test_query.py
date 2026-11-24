@@ -133,7 +133,7 @@ def test_query_orb_by_desig_queries_only_requested_designations(monkeypatch):
     """query_orb_by_desig should query each requested desig and preserve order."""
     captured_desigs = []
 
-    def fake_query_one(desig):
+    def fake_query_one(desig, id_type):
         captured_desigs.append(desig)
         return "ok", {"desig": desig, "ecc": 0.1}, None
 
@@ -153,7 +153,7 @@ def test_query_orb_by_desig_normalizes_nested_duplicate_inputs(monkeypatch):
     """Designation input is flattened, stripped, deduplicated, and ordered."""
     captured_desigs = []
 
-    def fake_query_one(desig):
+    def fake_query_one(desig, id_type):
         captured_desigs.append(desig)
         return "ok", {"desig": desig, "ecc": 0.1}, None
 
@@ -178,7 +178,7 @@ def test_query_orb_by_desig_rejects_empty():
 def test_query_orb_by_desig_strict_raises_on_missing(monkeypatch):
     """strict=True should raise if any requested desig is not found."""
 
-    def fake_query_one(desig):
+    def fake_query_one(desig, id_type):
         if desig == "missing":
             return "not_found", None, "not found"
         return "ok", {"desig": desig, "ecc": 0.1}, None

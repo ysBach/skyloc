@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `make_nongravs_models` parameter overrides are keyword-only.
 - `DEFAULT_KERNEL_NAMES` no longer includes `satellites_2025-2035.bsp`.
   Pass explicit kernel paths to use natural satellites.
+- `query_orb_by_desig`: `max_workers` is removed. Queries run one at a time,
+  as the JPL API fair-use policy asks. They also skip the astroquery reply
+  cache, so each query returns the current SBDB orbit.
 
 ### Added
 
@@ -63,6 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `elong_lead` now means that the target is west of the Sun in RA (morning
   sky), the same as the Horizons "/L" flag. Before, it was True for a target
   east of the Sun in ecliptic longitude. No tagged release had that meaning.
+- `query_orb_by_desig` adds `id_type` (`"search"`, `"desig"`, `"spk"`).
 
 ### Removed
 

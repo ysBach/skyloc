@@ -241,14 +241,14 @@ def query_orb_by_desig(
     pha2bool=True,
     twobody2bool=True,
     strict=False,
-    max_workers=1,
     max_retries=2,
     retry_delay=0.25,
+    id_type="search",
 ):
     """Query SBDB for one/few designation strings.
 
-    This uses the single-object SBDB search endpoint (`id_type="search"`) for
-    each requested designation and concatenates the results.
+    This uses the single-object SBDB API for each requested designation, one
+    request at a time as JPL asks, and concatenates the results.
 
     Parameters
     ----------
@@ -260,16 +260,17 @@ def query_orb_by_desig(
         If `True`, raise `ValueError` when any requested designation is not
         found. If `False` (default), missing designations are skipped.
 
-    max_workers : int, optional
-        Number of worker threads for querying multiple designations.
-        Use values > 1 to query several designations concurrently.
-
     max_retries : int, optional
         Number of retries for transient query failures (not for true not-found
         responses). Default is 2.
 
     retry_delay : float, optional
         Initial delay in seconds between retries. Exponential backoff is used.
+
+    id_type : {"search", "desig", "spk"}, optional
+        How SBDB reads each entry of `desigs`: a search string, an exact
+        primary designation, or an SPK-ID.
+        Default is ``"search"``.
 
     Returns
     -------
@@ -290,7 +291,7 @@ def query_orb_by_desig(
     def _query_one(d):
         last_err = None
         for i_try in range(max_retries + 1):
-            status, row, err = _query_single_orb_by_search(d)
+            status, row, err = _query_single_orb_by_search(d, id_type=id_type)
             if status != "error":
                 return status, row, err
             last_err = err
@@ -298,27 +299,14 @@ def query_orb_by_desig(
                 time.sleep(retry_delay * (2**i_try))
         return "error", None, last_err
 
-    if max_workers > 1 and len(desigs) > 1:
-        from concurrent.futures import ThreadPoolExecutor
-
-        with ThreadPoolExecutor(max_workers=max_workers) as ex:
-            results = list(ex.map(_query_one, desigs))
-        for d, (status, row, err) in zip(desigs, results):
-            if status == "ok":
-                rows.append(row)
-            elif status == "not_found":
-                missing.append(d)
-            else:
-                failed.append((d, err))
-    else:
-        for d in desigs:
-            status, row, err = _query_one(d)
-            if status == "ok":
-                rows.append(row)
-            elif status == "not_found":
-                missing.append(d)
-            else:
-                failed.append((d, err))
+    for d in desigs:
+        status, row, err = _query_one(d)
+        if status == "ok":
+            rows.append(row)
+        elif status == "not_found":
+            missing.append(d)
+        else:
+            failed.append((d, err))
 
     if missing:
         msg = f"Could not find {len(missing)} designation(s): {missing}"
@@ -365,8 +353,9 @@ def query_orb_by_desig(
 
 def _query_single_orb_by_search(
     desig,
+    id_type="search",
 ):
-    """Single-object query by search string via astroquery.
+    """Single-object query via astroquery (`id_type` as in `query_orb_by_desig`).
 
     Returns
     -------
@@ -378,12 +367,15 @@ def _query_single_orb_by_search(
     from astroquery.jplsbdb import SBDB
 
     try:
+        # cache=False: astroquery would otherwise return a saved reply (up to
+        # 7 days old by default) instead of the current SBDB orbit.
         obj = SBDB.query(
             desig,
-            id_type="search",
+            id_type=id_type,
             full_precision=True,
             phys=True,
             covariance="mat",
+            cache=False,
         )
     except Exception as e:
         msg = str(e)
