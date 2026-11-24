@@ -24,6 +24,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from ..configs import SBDB_DEFAULT_RADIAL_LAW
 from ..geometry import (
     calc_subpoints,
     ecl2eq,
@@ -530,7 +531,8 @@ class CachedOrbPropagator:
         return result
 
 
-# JPL radial law for asteroids, g(r) = (1 au / r)**2.
+# Radial law of most JPL asteroid fits, g(r) = (1 au / r)**2, i.e.,
+# alpha=1, r_0=1 au, m=2, n=0, k=0.
 _ASTEROID_RADIAL_LAW = {"alpha": 1.0, "r_0": 1.0, "m": 2.0, "n": 0.0, "k": 0.0}
 
 # MPC comet designations: prefixed ("C/2025 A6"), numbered ("1P", "73P-B"),
@@ -547,11 +549,11 @@ def nongrav_parameters(
     c_a2: str = "A2",
     c_a3: str = "A3",
     c_dt: str = "DT",
-    alpha: float | np.ndarray = 0.1112620426,
-    r_0: float | np.ndarray = 2.808,
-    m: float | np.ndarray = 2.15,
-    n: float | np.ndarray = 5.093,
-    k: float | np.ndarray = 4.6142,
+    alpha: float | np.ndarray = SBDB_DEFAULT_RADIAL_LAW["alpha"],
+    r_0: float | np.ndarray = SBDB_DEFAULT_RADIAL_LAW["r_0"],
+    m: float | np.ndarray = SBDB_DEFAULT_RADIAL_LAW["m"],
+    n: float | np.ndarray = SBDB_DEFAULT_RADIAL_LAW["n"],
+    k: float | np.ndarray = SBDB_DEFAULT_RADIAL_LAW["k"],
     c_alpha: str = "alpha",
     c_r0: str = "r_0",
     c_m: str = "m",
@@ -575,8 +577,9 @@ def nongrav_parameters(
     c_a1, c_a2, c_a3, c_dt : str, optional
         Source column names. A1/A2/A3 are in AU/day²; DT is in days.
     alpha, r_0, m, n, k : float or array-like, optional
-        Radial-law defaults for comets. `r_0` is in AU; the other values are
-        dimensionless. A scalar fills missing entries of comet rows. An array
+        Radial-law defaults for comets, by default the SBDB default law
+        (`configs.SBDB_DEFAULT_RADIAL_LAW`). `r_0` is in AU; the other values
+        are dimensionless. A scalar fills missing entries of comet rows. An array
         replaces the column for all rows and must align with the full input
         table.
     c_alpha, c_r0, c_m, c_n, c_k : str, optional
@@ -596,8 +599,9 @@ def nongrav_parameters(
            designation (C/2001 OG108 is stored as ``"2001 OG108"``) counts as
            an asteroid, and an ``A/`` object (``"2017 U1"``) as a comet.
 
-        Asteroid rows get ``alpha=1, r_0=1, m=2, n=0, k=0``, so
-        ``g(r) = (1 au / r)**2``, the JPL law for asteroids.
+        Asteroid rows fill missing radial-law values from
+        ``alpha=1, r_0=1, m=2, n=0, k=0`` instead of the scalar defaults, so
+        ``g(r) = (1 au / r)**2``, the law of most JPL asteroid fits.
 
     Raises
     ------
@@ -612,6 +616,13 @@ def nongrav_parameters(
     not the exponent ``n`` of the radial law. `fetch_orb` renames it to
     ``mean_motion``. A table saved by an older skyloc version still has it as
     ``n`` without the other radial-law columns, so it raises `ValueError`.
+
+    The defaults above are only a guess. JPL fits some objects with another
+    law: CO-driven comets (e.g., 22P), 2I/Borisov and 3I/ATLAS with
+    ``(1 au / r)**2``, and a few asteroids with the SBDB default law. The bulk
+    SBDB API does not give the law, so a table without the radial-law columns
+    gets the wrong force for those objects. `fetch_orb` queries the law of
+    each object with non-gravitational terms and writes the columns.
 
     Returns
     -------

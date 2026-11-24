@@ -9,7 +9,11 @@ import numpy as np
 import pandas as pd
 import pqfilt
 
-from .configs import KETE_SBDB2KETECOLS, KETE_SBDB_MINIMUM_FIELDS
+from .configs import (
+    KETE_SBDB2KETECOLS,
+    KETE_SBDB_MINIMUM_FIELDS,
+    SBDB_DEFAULT_RADIAL_LAW,
+)
 from .consts import S_PER_DAY
 from .jplsbdb import SBDBQuery, cols2bools_sbdb, sanitize_sbdb
 
@@ -114,6 +118,8 @@ def fetch_orb(
         download the minimum fields (see `configs.KETE_SBDB_MINIMUM_FIELDS`).
         If `fields` is superset of already downloaded file, it will likely
         raise an error. Recommended to delete the existing file.
+        With any of ``"A1"``, ``"A2"``, ``"A3"``, ``"DT"``, it must also
+        contain ``"soln_date"`` (see Notes).
         Default is ``"simple"`` (see `~configs.SBDB_FIELDS`).
 
     drop_impacted, drop_unreliable : bool, optional
@@ -165,6 +171,14 @@ def fetch_orb(
     This returns orbit data, not propagated states. Use `orb` with
     `SSOLocator` or `locator_twice`. For repeated full-catalog propagation,
     optionally pass both outputs to ``CachedOrbPropagator(orb, m_ng)`` once.
+
+    The bulk SBDB API gives `A1`, `A2`, `A3`, and `DT`, but not the radial law
+    ``g(r)`` that scales them. So, for each object with nonzero `A1`, `A2`,
+    `A3`, or `DT`, this also queries the single-object SBDB API and writes the
+    law as `alpha`, `r_0`, `m`, `n`, and `k` (see `nongrav_parameters`). JPL
+    allows one request at a time, so a full download takes several minutes
+    longer (about 1000 such objects as of 2026 November). An update queries
+    only rows with an empty law.
 
     If, for some reasons, the user wants to save without dropping impacted or
     unreliable objects, they can just run `fetch_orb` with
@@ -465,6 +479,65 @@ def _query_single_orb_by_search(
     return "ok", row, None
 
 
+def _add_radial_law(orb):
+    """Write the SBDB radial law of rows with non-gravitational terms.
+
+    The bulk SBDB API gives `A1`, `A2`, `A3`, and `DT`, but not the radial law
+    ``g(r)`` that scales them (SBDB fields ``ALN``, ``R0``, ``NM``, ``NN``,
+    ``NK``). For each row with nonzero `A1`, `A2`, `A3`, or `DT` and an empty
+    law, this queries the single-object SBDB API by designation, one request
+    at a time as JPL asks, and writes `alpha`, `r_0`, `m`, `n`, and `k`. A
+    field that SBDB does not list gets its SBDB default
+    (`configs.SBDB_DEFAULT_RADIAL_LAW`).
+
+    A row keeps an empty law when its query fails, or when the single-object
+    ``soln_date`` differs from the bulk one (SBDB changed the orbit between
+    the two queries). `nongrav_parameters` then guesses its law, and the next
+    ``fetch_orb(update_output=True)`` queries it again.
+    """
+    law = list(SBDB_DEFAULT_RADIAL_LAW)
+    orb = orb.reindex(columns=[*orb.columns, *(c for c in law if c not in orb)])
+    force = [c for c in ("A1", "A2", "A3", "DT") if c in orb.columns]
+    todo = orb[force].fillna(0.0).ne(0.0).any(axis=1) & orb[law].isna().any(axis=1)
+    if not todo.any():
+        return orb
+    if "soln_date" not in orb.columns:
+        raise ValueError(
+            "`fields` must include 'soln_date' to match the bulk orbits with the "
+            "single-object SBDB query of their radial law."
+        )
+
+    logger.warning(
+        "Querying the SBDB radial law of %d objects, one request at a time.",
+        todo.sum(),
+    )
+    single = query_orb_by_desig(
+        orb.loc[todo, "desig"],
+        id_type="desig",
+        drop_impacted=False,
+        drop_unreliable=False,
+        kind2bools=False,
+        neo2bool=False,
+        pha2bool=False,
+        twobody2bool=False,
+    ).reindex(columns=["desig", "soln_date", *law])
+    found = orb.loc[todo, ["desig", "soln_date"]].join(
+        single.set_index("desig"), on="desig", how="inner", rsuffix="_single"
+    )
+    same = found["soln_date"] == found["soln_date_single"]
+    if not same.all():
+        logger.warning(
+            "SBDB has a different solution than the bulk table for %s, so their "
+            "radial law is left empty.",
+            list(found.loc[~same, "desig"]),
+        )
+    found = found[same]
+    orb.loc[found.index, law] = (
+        found[law].fillna(SBDB_DEFAULT_RADIAL_LAW).to_numpy(dtype=float)
+    )
+    return orb
+
+
 def _fetch_orb_sbdb(
     output=None,
     update_output=False,
@@ -525,6 +598,7 @@ def _fetch_orb_sbdb(
             if col in orb.columns:
                 orb[col] = orb[col].astype(float)
 
+        orb = _add_radial_law(orb)
         orb.to_parquet(str(output), engine=engine, compression=compression)
         # TODO: Do we need full freedom for all the args for `to_parquet`?
 
@@ -557,14 +631,20 @@ def _fetch_orb_sbdb(
         orb = sanitize_sbdb(
             orb, drop_impacted=drop_impacted, drop_unreliable=drop_unreliable
         )
-        if cols2kete:
+        # A table saved with the radial-law columns already has kete names, and
+        # its "n" is the radial-law exponent, not the SBDB mean motion.
+        if cols2kete and "alpha" not in orb.columns:
             orb = orb.rename(columns=KETE_SBDB2KETECOLS)
 
         if strict_column_match:
             # If q_new.fields is not equal to orb.columns (DataFrame), except for
-            # kete-mapping columns, raise an error:
+            # kete-mapping and radial-law columns, raise an error:
             cols_new = set(q_new.fields) - set(KETE_SBDB2KETECOLS.keys())
-            cols_old = set(orb.columns) - set(KETE_SBDB2KETECOLS.values())
+            cols_old = (
+                set(orb.columns)
+                - set(KETE_SBDB2KETECOLS.values())
+                - set(SBDB_DEFAULT_RADIAL_LAW)
+            )
             if cols_new != cols_old:
                 raise ValueError(
                     "The fields in the new query do not match the existing DataFrame "
@@ -580,6 +660,14 @@ def _fetch_orb_sbdb(
             drop_impacted=False,
             drop_unreliable=False,
             cols2kete=True,
+        )
+        # The query returns again the rows of the latest stored day. A row with
+        # the same soln_date keeps its stored radial law.
+        law = list(SBDB_DEFAULT_RADIAL_LAW)
+        new_orb = new_orb.merge(
+            orb.reindex(columns=["desig", "soln_date", *law]),
+            on=["desig", "soln_date"],
+            how="left",
         )
         # Drop every changed designation from the old catalog before the new
         # rows are filtered, so a rejected new row also removes its old row.
@@ -601,6 +689,8 @@ def _fetch_orb_sbdb(
         for col in ["two_body", "neo", "pha", "is_comet", "has_number"]:
             if col in orb.columns and orb[col].dtype == object:
                 orb[col] = orb[col].isin(_truthy)
+
+        orb = _add_radial_law(orb)
 
         # Save the updated DataFrame to the parquet file (overwriting the old one).
         # Write a temporary file first, so a failed write keeps the old file.

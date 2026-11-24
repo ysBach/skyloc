@@ -12,6 +12,7 @@ __all__ = [
     "HORIZONS_DEPOCHS",
     "KETE_SBDB_MINIMUM_FIELDS",
     "KETE_SBDB2KETECOLS",
+    "SBDB_DEFAULT_RADIAL_LAW",
     "SBDB_FIELDS",
     "SBDB_ALLOWED_SBCLASS",
     "IMPACTED",
@@ -39,13 +40,15 @@ HORIZONS_DEPOCHS = 50
 # **************************************************************************************** #
 #                                         JPL SBDB                                         #
 # **************************************************************************************** #
-# The following fields are default for kete, as of 2025 March.
+# The following fields are default for kete, as of 2025 March, plus
+# "soln_date", which `fetch_orb` needs to match the single-object SBDB query.
 # But... not all of them are actually used in kete (e.g., "name").
 KETE_SBDB_MINIMUM_FIELDS = [
     "pdes",
     "name",
     "spkid",
     "orbit_id",
+    "soln_date",
     "rms",
     "H",
     "G",
@@ -68,6 +71,17 @@ KETE_SBDB_MINIMUM_FIELDS = [
     "rot_per",
     "H_sigma",
 ]
+
+# The radial law g(r) of an SBDB orbit that lists no ALN, R0, NM, NN, NK
+# (the "[default ...]" values in the SBDB API field descriptions). Keys are the
+# column names that `nongrav_parameters` reads.
+SBDB_DEFAULT_RADIAL_LAW = {
+    "alpha": 0.1112620426,
+    "r_0": 2.808,
+    "m": 2.15,
+    "n": 5.093,
+    "k": 4.6142,
+}
 
 KETE_SBDB2KETECOLS = {
     "e": "ecc",

@@ -1,7 +1,11 @@
 """Tests for skyloc.query convenience helpers."""
 
+import json
+import logging
 import warnings
 from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
 
 import astroquery
 import kete
@@ -14,6 +18,7 @@ from astropy.table import Table
 from astropy.time import Time
 
 import skyloc.query as query
+from skyloc.configs import SBDB_DEFAULT_RADIAL_LAW
 from skyloc.core import SSOLocator
 from skyloc.jplhorizons import horizons_quick
 from skyloc.keteutils.propagate import nongrav_parameters
@@ -30,7 +35,6 @@ from tests.ephemeris_reference import (
     _to_tdb_jd,
     _wide_fov,
 )
-
 
 HORIZONS_EPHEM_CONTEXT = {
     target_key: {
@@ -261,6 +265,7 @@ def test_query_orb_by_desig_maps_fitted_jpl_comet_law(monkeypatch):
 def test_query_orb_by_desig_forwards_fitted_jpl_comet_law_to_kete(monkeypatch):
     """The public SBDB adapter preserves a fitted law through Kete construction."""
     from astroquery.jplsbdb import SBDB
+
     from skyloc.keteutils.propagate import make_nongravs_models
 
     captured = {}
@@ -398,6 +403,141 @@ def test_fetch_orb_without_nongrav_columns(tmp_path, monkeypatch):
 
     assert list(orb["desig"]) == ["1", "2"]
     assert not m_ng.any()
+
+
+# The frozen SBDB response of 3I/ATLAS solution 54, fitted with
+# g(r) = (1 au / r)**2. It is offline, so new 3I solutions do not change it.
+_FROZEN_3I = Path(__file__).parent / "data" / "3i_atlas_sbdb_orbit_54.json"
+_3I_SOLN_DATE = "2026-02-19 09:10:47"
+_3I_LAW = [1.0, 1.0, 2.0, 0.0, 0.0]
+_LAW = list(SBDB_DEFAULT_RADIAL_LAW)
+_LAW_TEST_FIELDS = ["pdes", "prefix", "soln_date", "A1", "A2", "A3", "DT", "e"]
+_GRAVITY_ROW = ["1", "A", "2025-01-01 00:00:00", None, None, None, None, "0.0785"]
+
+
+def _3i_row(soln_date):
+    """Bulk SBDB row of 3I/ATLAS with the A1, A2, A3, DT of solution 54."""
+    return [
+        "2025 N1",
+        "C",
+        soln_date,
+        "5.320206310958365E-8",
+        "1.148166024648843E-8",
+        "-6.854491622221589E-9",
+        "9.478815477761261",
+        "6.141351449317625",
+    ]
+
+
+def _frozen_3i_response(drop_law=False):
+    """The frozen 3I response, optionally without its radial-law fields."""
+    response = json.loads(_FROZEN_3I.read_text())["sbdb_response"]
+    if drop_law:
+        response["orbit"]["model_pars"] = [
+            par
+            for par in response["orbit"]["model_pars"]
+            if par["name"] not in ("ALN", "R0", "NM", "NN", "NK")
+        ]
+    return response
+
+
+def _fake_sbdb_apis(monkeypatch, bulk_rows, update_rows, response):
+    """Fake the bulk and single-object SBDB APIs.
+
+    The bulk API returns `bulk_rows`, or `update_rows` for an update query.
+    The single-object API returns `response` through the astroquery parser.
+    Returns the list of single-object request parameters.
+    """
+    from astroquery.jplsbdb import SBDB
+
+    from skyloc import jplsbdb
+
+    pdes = [[row[0]] for row in bulk_rows + update_rows]
+
+    def fake_get(url, params, timeout):
+        if params.get("fields") == "pdes":
+            return _SBDBResponse(_sbdb_payload(pdes, fields=["pdes"]))
+        rows = update_rows if "sb-cdata" in params else bulk_rows
+        return _SBDBResponse(_sbdb_payload(rows, fields=_LAW_TEST_FIELDS))
+
+    single_requests = []
+
+    def fake_request(**kwargs):
+        single_requests.append(kwargs["params"])
+        return SimpleNamespace(text=json.dumps(response), url="frozen")
+
+    monkeypatch.setattr(jplsbdb.requests, "get", fake_get)
+    monkeypatch.setattr(SBDB, "_request", fake_request)
+    return single_requests
+
+
+def _fetch_law_test_orb(path, update_output=False):
+    return query.fetch_orb(
+        output=path,
+        update_output=update_output,
+        fields=_LAW_TEST_FIELDS,
+        drop_unreliable=False,
+        drop_impacted=False,
+    )
+
+
+def test_fetch_orb_writes_sbdb_radial_law(tmp_path, monkeypatch):
+    """A new download writes the fitted law, queried only for non-grav rows."""
+    rows = [_3i_row(_3I_SOLN_DATE), _GRAVITY_ROW]
+    single_requests = _fake_sbdb_apis(monkeypatch, rows, rows, _frozen_3i_response())
+
+    orb, m_ng = _fetch_law_test_orb(tmp_path / "orb.parq")
+
+    assert [params["des"] for params in single_requests] == ["2025 N1"]
+    i_3i = orb.index[orb["desig"] == "2025 N1"][0]
+    np.testing.assert_array_equal(orb.loc[i_3i, _LAW], _3I_LAW)
+    assert orb.loc[orb["desig"] == "1", _LAW].isna().all(axis=None)
+    params = nongrav_parameters(orb, m_ng)[i_3i]
+    assert [params[col] for col in _LAW] == _3I_LAW
+
+
+def test_fetch_orb_update_keeps_stored_radial_law(tmp_path, monkeypatch):
+    """An update keeps the stored law, and its `n` stays the radial-law exponent."""
+    rows = [_3i_row(_3I_SOLN_DATE), _GRAVITY_ROW]
+    single_requests = _fake_sbdb_apis(monkeypatch, rows, rows, _frozen_3i_response())
+    path = tmp_path / "orb.parq"
+    _fetch_law_test_orb(path)
+
+    refreshed, _ = _fetch_law_test_orb(path, update_output=True)
+
+    assert len(single_requests) == 1
+    assert "mean_motion" not in refreshed.columns
+    i_3i = refreshed.index[refreshed["desig"] == "2025 N1"][0]
+    np.testing.assert_array_equal(refreshed.loc[i_3i, _LAW], _3I_LAW)
+
+
+def test_fetch_orb_fills_unlisted_radial_law_with_sbdb_default(tmp_path, monkeypatch):
+    """A law field that SBDB does not list gets the SBDB default value."""
+    rows = [_3i_row(_3I_SOLN_DATE)]
+    _fake_sbdb_apis(monkeypatch, rows, rows, _frozen_3i_response(drop_law=True))
+
+    orb, _ = _fetch_law_test_orb(tmp_path / "orb.parq")
+
+    assert orb.loc[0, _LAW].to_dict() == SBDB_DEFAULT_RADIAL_LAW
+
+
+def test_fetch_orb_queries_radial_law_again_after_mismatch(
+    tmp_path, monkeypatch, caplog
+):
+    """A soln_date mismatch leaves the law empty; the next update fills it."""
+    old = [_3i_row("2026-01-01 00:00:00")]
+    new = [_3i_row(_3I_SOLN_DATE)]
+    single_requests = _fake_sbdb_apis(monkeypatch, old, new, _frozen_3i_response())
+    path = tmp_path / "orb.parq"
+
+    with caplog.at_level(logging.WARNING, logger="skyloc.query"):
+        orb, _ = _fetch_law_test_orb(path)
+    assert "different solution" in caplog.text
+    assert orb.loc[0, _LAW].isna().all()
+
+    refreshed, _ = _fetch_law_test_orb(path, update_output=True)
+    assert len(single_requests) == 2
+    np.testing.assert_array_equal(refreshed.loc[0, _LAW], _3I_LAW)
 
 
 class TestHorizonsVectorQuery:
@@ -890,8 +1030,9 @@ class TestHorizonsVec2KeteState:
     @pytest.mark.slow
     def test_basic_conversion(self):
         """Can convert Horizons result to kete states."""
-        from skyloc.jplhorizons import horizons_vector, horizonsvec2ketestate
         import kete
+
+        from skyloc.jplhorizons import horizons_vector, horizonsvec2ketestate
 
         vec = horizons_vector(
             epochs=[2460600.5],

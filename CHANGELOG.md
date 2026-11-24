@@ -66,7 +66,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `elong_lead` now means that the target is west of the Sun in RA (morning
   sky), the same as the Horizons "/L" flag. Before, it was True for a target
   east of the Sun in ecliptic longitude. No tagged release had that meaning.
+- `fetch_orb` also writes the radial law `g(r)` (`alpha`, `r_0`, `m`, `n`,
+  `k`) of each object with non-gravitational terms. The bulk SBDB API does not
+  give it, so `fetch_orb` queries the single-object API, one request at a time
+  (about 1000 objects, several minutes). Before, every comet got the default
+  water-ice law and every asteroid `(1 au / r)**2`. That is wrong for 25
+  comets (CO-driven ones, 2I, 3I) and 9 asteroids (as of 2026 November).
+  Run `fetch_orb(update_output=True)` once to add the law to an existing file.
 - `query_orb_by_desig` adds `id_type` (`"search"`, `"desig"`, `"spk"`).
+- `KETE_SBDB_MINIMUM_FIELDS` includes `soln_date`.
 
 ### Removed
 
