@@ -195,7 +195,8 @@ def fetch_orb(
     else:
         output = Path(output)
 
-    if output.exists():
+    existed = output.exists()
+    if existed:
         if not isinstance(update_output, bool):
             import time
 
@@ -207,24 +208,49 @@ def fetch_orb(
         output.parent.mkdir(parents=True, exist_ok=True)
 
     if server == "jplsbdb":
-        orb = _fetch_orb_sbdb(
-            output=output,
-            update_output=update_output,
-            fields=fields,
-            drop_impacted=drop_impacted,
-            drop_unreliable=drop_unreliable,
-            kind2bools=kind2bools,
-            neo2bool=neo2bool,
-            pha2bool=pha2bool,
-            twobody2bool=twobody2bool,
-            engine=engine,
-            compression=compression,
-            filters=filters,
-            strict_column_match=strict_column_match,
-        )
+        try:
+            orb = _fetch_orb_sbdb(
+                output=output,
+                update_output=update_output,
+                fields=fields,
+                drop_impacted=drop_impacted,
+                drop_unreliable=drop_unreliable,
+                kind2bools=kind2bools,
+                neo2bool=neo2bool,
+                pha2bool=pha2bool,
+                twobody2bool=twobody2bool,
+                engine=engine,
+                compression=compression,
+                filters=filters,
+                strict_column_match=strict_column_match,
+            )
+        except Exception:
+            if existed:
+                logger.warning(
+                    "Loading %s failed. It may be from an older skyloc or broken. "
+                    "Consider downloading it again: delete the file and run "
+                    "`fetch_orb(output=%r)`.",
+                    output,
+                    str(output),
+                )
+            raise
         # Absent non-gravitational columns count as zero.
         ng_cols = [col for col in ("A1", "A2", "A3", "DT") if col in orb.columns]
         m_ng = orb[ng_cols].fillna(0.0).ne(0.0).any(axis=1)
+        law = orb.reindex(columns=list(SBDB_DEFAULT_RADIAL_LAW))
+        no_law = m_ng & law.isna().any(axis=1)
+        if no_law.any():
+            logger.warning(
+                "%s: %d objects with non-gravitational terms have no SBDB radial "
+                "law (a file from an older skyloc, or failed queries), so "
+                "`nongrav_parameters` guesses their law. Consider updating it: "
+                "`fetch_orb(output=%r, update_output=True)`. If the file is "
+                "broken, delete it and run `fetch_orb(output=%r)`.",
+                output,
+                no_law.sum(),
+                str(output),
+                str(output),
+            )
     else:
         raise ValueError(
             f"Server {server} is not supported. Only 'jplsbdb' is available."

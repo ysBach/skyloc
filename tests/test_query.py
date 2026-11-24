@@ -11,6 +11,7 @@ import astroquery
 import kete
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pytest
 import requests
 from astropy import units as u
@@ -538,6 +539,30 @@ def test_fetch_orb_queries_radial_law_again_after_mismatch(
     refreshed, _ = _fetch_law_test_orb(path, update_output=True)
     assert len(single_requests) == 2
     np.testing.assert_array_equal(refreshed.loc[0, _LAW], _3I_LAW)
+
+
+def test_fetch_orb_warns_for_file_without_radial_law(tmp_path, monkeypatch, caplog):
+    """Reading a file saved without the radial law prints the update command."""
+    rows = [_3i_row(_3I_SOLN_DATE)]
+    _fake_sbdb_apis(monkeypatch, rows, rows, _frozen_3i_response())
+    path = tmp_path / "orb.parq"
+    _fetch_law_test_orb(path)
+    pd.read_parquet(path).drop(columns=_LAW).to_parquet(path)
+
+    with caplog.at_level(logging.WARNING, logger="skyloc.query"):
+        _fetch_law_test_orb(path)
+    assert f"fetch_orb(output={str(path)!r}, update_output=True)" in caplog.text
+
+
+def test_fetch_orb_warns_when_file_fails_to_load(tmp_path, caplog):
+    """A file that fails to load prints the download command and still raises."""
+    path = tmp_path / "orb.parq"
+    path.write_bytes(b"not a parquet file")
+
+    with caplog.at_level(logging.WARNING, logger="skyloc.query"):
+        with pytest.raises(pa.ArrowInvalid):
+            query.fetch_orb(output=path)
+    assert f"fetch_orb(output={str(path)!r})" in caplog.text
 
 
 class TestHorizonsVectorQuery:
