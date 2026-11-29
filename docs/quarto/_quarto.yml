@@ -45,12 +45,8 @@ website:
         text: Home
       - href: quickstart.qmd
         text: Quickstart
-      - text: Guides
-        menu:
-          - href: guides/index.qmd
-            text: Learning path
-          - href: all-pages.qmd
-            text: All pages
+      - href: guides/index.qmd
+        text: Guides
       - href: guides/cli.qmd
         text: CLI
       - href: api/index.qmd
@@ -60,19 +56,15 @@ website:
       title: Guides
       style: docked
       contents:
-        - quickstart.qmd
         - guides/index.qmd
         - guides/external-data.qmd
         - guides/cached-orb-propagator.qmd
         - guides/cli.qmd
-        - section: Notebook learning path
+        - section: Notebooks
           contents:
             - guides/notebooks.qmd
-            - guides/notebooks/quickstart.qmd
             - guides/notebooks/observed-images.qmd
             - guides/notebooks/observation-planning.qmd
-        - section: Queries and kernels
-          contents:
             - guides/notebooks/sbdb-query.qmd
             - guides/notebooks/satellites-spice.qmd
         - section: Benchmark notes
@@ -81,9 +73,11 @@ website:
             - guides/notebooks/hg-benchmark.qmd
         - section: Supplemental material
           contents:
+            - guides/offline-utilities.qmd
             - solar-spectrum.qmd
             - solar-reference.qmd
             - guides/legacy.qmd
+        - all-pages.qmd
 
 format:
   html:

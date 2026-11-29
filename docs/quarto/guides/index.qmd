@@ -4,7 +4,7 @@ title: "Guides"
 
 | Guide | Inputs | Runs during site builds? |
 |---|---|---|
-| [Quickstart](../quickstart.qmd) | Bundled spectra and synthetic arrays | Yes |
+| [Offline utilities](offline-utilities.qmd) | Bundled spectra and synthetic arrays | Yes |
 | [Command-line tools](cli.qmd) | Local files or explicit JPL requests | No requests |
 | [External data](external-data.qmd) | JPL service access; user-selected files | No requests |
 | [Repeated n-body propagation](cached-orb-propagator.qmd) | Orbit table, Kete, local state caches | No |
@@ -13,7 +13,7 @@ title: "Guides"
 
 ## Longer examples
 
-1. Start with the [SSO notebook quickstart](notebooks/quickstart.qmd).
+1. Start with the [Quickstart](../quickstart.qmd).
 2. Choose [observed images](notebooks/observed-images.qmd) or
    [observation planning](notebooks/observation-planning.qmd).
 3. Read [SBDB queries](notebooks/sbdb-query.qmd) or

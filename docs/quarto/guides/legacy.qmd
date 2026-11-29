@@ -18,7 +18,7 @@ values and `SSOLocator` example in `quickstart.rst`. Use the current
 | Archived source | Current replacement |
 |---|---|
 | [`installation.rst`](https://github.com/ysBach/skyloc/blob/main/docs/installation.rst) | [Install and build notes](https://github.com/ysBach/skyloc/blob/main/docs/README.md) |
-| [`quickstart.rst`](https://github.com/ysBach/skyloc/blob/main/docs/quickstart.rst) | [SSO workflow inputs](external-data.qmd) and [offline utilities](../quickstart.qmd) |
+| [`quickstart.rst`](https://github.com/ysBach/skyloc/blob/main/docs/quickstart.rst) | [SSO workflow inputs](external-data.qmd) and [offline utilities](offline-utilities.qmd) |
 | [`cli.rst`](https://github.com/ysBach/skyloc/blob/main/docs/cli.rst) | [Command-line tools](cli.qmd) |
 | [`api.rst`](https://github.com/ysBach/skyloc/blob/main/docs/api.rst) | [Generated API](../api/index.qmd) |
 

@@ -21,7 +21,7 @@ kernel coverage, local files, and package versions available at that time.
 
 | Full guide | Original notebook download |
 |---|---|
-| [Quickstart](notebooks/quickstart.qmd) | [download](https://github.com/ysBach/skyloc/raw/refs/heads/main/docs/00-Quickstart.ipynb) |
+| [Quickstart](../quickstart.qmd) | [download](https://github.com/ysBach/skyloc/raw/refs/heads/main/docs/00-Quickstart.ipynb) |
 | [Observed-image SSO locating](notebooks/observed-images.qmd) | [download](https://github.com/ysBach/skyloc/raw/refs/heads/main/docs/01-SNU-SOLO_SRO.ipynb) |
 | [Observation planning](notebooks/observation-planning.qmd) | [download](https://github.com/ysBach/skyloc/raw/refs/heads/main/docs/01-SNU-SQUIDPOL-planning.ipynb) |
 | [SBDB query](notebooks/sbdb-query.qmd) | [download](https://github.com/ysBach/skyloc/raw/refs/heads/main/docs/A1-SBDB_Query.ipynb) |

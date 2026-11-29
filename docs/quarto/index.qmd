@@ -8,7 +8,8 @@ backend your science needs.
 
 | Your task | Start here |
 |---|---|
-| Run a small calculation without downloads | [Quickstart](quickstart.qmd) |
+| Locate known Solar System objects in an image | [Quickstart](quickstart.qmd) |
+| Run a small calculation without downloads | [Offline utilities](guides/offline-utilities.qmd) |
 | Follow the original locating and observing examples | [Notebook learning path](guides/notebooks.qmd) |
 | Query JPL or prepare SPICE inputs | [External data](guides/external-data.qmd) |
 | Query, filter, or plot from a terminal | [Command-line tools](guides/cli.qmd) |
@@ -37,14 +38,14 @@ pip install 'skyloc[kete]'
 ```
 
 Use `skyloc[full]` when an exploratory notebook also needs the plotting and
-widget dependencies. Package requirements select the supported kete_ipac (v1.x)
-series.
+widget dependencies. `skyloc[kete]` installs kete 3.3. For kete_ipac (v1.x), install kete from its
+git tag first, as the README shows.
 
 ## Documentation scope
 
 This site follows the current `main` branch. The API is generated from the
 same checkout as the guides; a released PyPI version can differ.
 
-The [quickstart](quickstart.qmd) and [solar guide](solar-spectrum.qmd)
+The [offline utilities](guides/offline-utilities.qmd) and [solar guide](solar-spectrum.qmd)
 execute during each documentation build. Queries, user datasets, large
 simulations, and kernel downloads are opt-in workflows.
