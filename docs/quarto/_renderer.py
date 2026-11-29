@@ -8,6 +8,7 @@ from copy import copy
 from griffe import Docstring, ParameterKind
 from plum import dispatch
 from quartodoc import MdRenderer
+from quartodoc.pandoc.blocks import DefinitionList
 
 
 def _documented_fields(doc: Docstring) -> Docstring:
@@ -81,6 +82,20 @@ class Renderer(MdRenderer):
     """Render readable parameter declarations in API definition lists."""
 
     style = "skyloc-numpy-fields"
+
+    def _render_table(self, rows, headers, style):
+        """Keep the line breaks of each field description.
+
+        quartodoc joins a description into one line, so its lists and
+        paragraphs run together. A definition list can hold them as they are.
+        """
+        if self.table_style != "description-list":
+            return super()._render_table(rows, headers, style)
+        return str(
+            DefinitionList(
+                [(row.to_definition_list()[0], row.description or "") for row in rows]
+            )
+        )
 
     @dispatch
     def render(self, doc: Docstring) -> str:
