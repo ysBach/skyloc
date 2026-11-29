@@ -51,6 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SSOLocator.drop_faint`: after the 1st-stage FOV check, drop the objects
   whose V is larger than `vmag_max` in every FOV where they are found.
   Comets (by default) and objects without magnitude parameters are kept.
+- `keteutils.check_kete_kernels`: check that kete can give the planet, Moon,
+  and major-asteroid states and the Earth orientation at given epochs. One
+  error lists every failure.
 
 ### Changed
 

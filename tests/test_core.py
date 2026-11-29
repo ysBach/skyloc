@@ -1443,6 +1443,33 @@ class TestSpiceUtils:
         assert is_loaded is True
         assert name == "399"
 
+    def test_check_kete_kernels_passes_inside_kernel_spans(self):
+        """The installed kete kernels give every state skyloc needs."""
+        from skyloc.keteutils.spice import check_kete_kernels
+
+        check_kete_kernels([2451545.0, 2461000.5], mpc_codes=("568", "I41"))
+
+    def test_check_kete_kernels_lists_every_failure(self, monkeypatch):
+        """One error lists all missing SPK targets and Earth orientation."""
+        from skyloc.keteutils.spice import check_kete_kernels
+
+        get_state = kete.spice.get_state
+
+        def fake_get_state(target, jd, *args, **kwargs):
+            if target in ("20000001", "301"):
+                raise ValueError(f"No loaded objects which match this name ({target})")
+            return get_state(target, jd, *args, **kwargs)
+
+        monkeypatch.setattr(kete.spice, "get_state", fake_get_state)
+        # JD 2415020.5 (1900) is before the Earth orientation kernel.
+        with pytest.raises(RuntimeError) as excinfo:
+            check_kete_kernels(2415020.5)
+        msg = str(excinfo.value)
+        assert "kete cannot read 3 state(s)" in msg
+        assert "SPK target 20000001" in msg
+        assert "SPK target 301" in msg
+        assert "MPC code 568" in msg
+
 
 def _synthetic_ephem_state(desig, fov, pos):
     """Create a deterministic state for local ephemeris tests."""

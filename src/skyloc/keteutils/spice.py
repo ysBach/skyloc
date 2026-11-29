@@ -5,12 +5,14 @@ convenience functions to check whether a given SPK ID is loaded.
 """
 
 import numpy as np
+from astropy.time import Time
 
+from ._constants import KETE_ASTEROIDS_PHYSICS, KETE_PLANETS
 from ._kete_import import kete, require_kete
 
 from ._util import get_kete_loaded_objects, parse_frame
 
-__all__ = ["is_spk_loaded", "get_states", "get_state_arrays"]
+__all__ = ["is_spk_loaded", "get_states", "get_state_arrays", "check_kete_kernels"]
 
 
 def is_spk_loaded(idstr, convert_to=None):
@@ -156,3 +158,61 @@ def get_state_arrays(target, jds, center="sun", frame=None):
     vel = np.array([[s.vel[0], s.vel[1], s.vel[2]] for s in states])
 
     return pos, vel
+
+
+def check_kete_kernels(jds=None, mpc_codes=("568",)):
+    """Check that kete can read the kernels that skyloc needs.
+
+    kete downloads its core kernels when it is imported, but a failed download
+    does not stop the import. Then a later step fails with a confusing error.
+    This function asks kete for every state that skyloc needs, and raises one
+    error that lists every failure.
+
+    Parameters
+    ----------
+    jds : float, iterable of float, or `None`, optional
+        TDB Julian dates to check. A kernel covers a limited time span, so give
+        the epochs of your data (e.g., the first and the last). `None` uses the
+        current time. Default is `None`.
+
+    mpc_codes : iterable of str, optional
+        MPC observatory codes to check. The position of a ground site needs the
+        Earth orientation kernel (PCK). The default ``("568",)`` (Maunakea) is
+        an arbitrary site, because all ground sites need the same kernel.
+
+    Raises
+    ------
+    RuntimeError
+        If kete cannot give one or more of the states. The message lists every
+        failure and the kete cache directory.
+
+    Notes
+    -----
+    The SPK targets are the 9 planets (`KETE_PLANETS`), the Moon, and the 5
+    major asteroids (`KETE_ASTEROIDS_PHYSICS`) whose masses kete uses with
+    ``include_asteroids=True``. Each is asked relative to the Sun.
+    """
+    require_kete()
+    if jds is None:
+        jds = Time.now().tdb.jd
+    targets = [info["spice_target"] for info in KETE_PLANETS.values()]
+    targets.append("301")  # the Moon
+    targets.extend(str(info["spkid"]) for info in KETE_ASTEROIDS_PHYSICS.values())
+
+    failures = []
+    for jd in np.atleast_1d(np.asarray(jds, dtype=float)):
+        for target in targets:
+            try:
+                kete.spice.get_state(target, jd)
+            except ValueError as e:
+                failures.append(f"SPK target {target} at JD {jd}: {e}")
+        for code in mpc_codes:
+            try:
+                kete.spice.mpc_code_to_ecliptic(code, jd)
+            except ValueError as e:
+                failures.append(f"MPC code {code} at JD {jd}: {e}")
+    if failures:
+        raise RuntimeError(
+            f"kete cannot read {len(failures)} state(s). Check the kernels in "
+            f"{kete.cache.cache_path()}:\n" + "\n".join(failures)
+        )
