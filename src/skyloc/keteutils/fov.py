@@ -111,12 +111,14 @@ class FOVCollection:
     """A convenience tool for FOVList
 
     It allows (`fovc = FOVCollection(fovs)`):
-        1. Easy indexing like numpy (e.g., `fovc[0]` or `fovc[1:10]`),
-        2. Easy masking (e.g., `fovc[mask_arr]`),
-        3. Easy access to FOV designations (e.g., `fovc["fov001"]`)
-        4. Easy access by multiple designations (e.g., `fovc[["fov001", "fov002"]]`).
+
+    1. Easy indexing like numpy (e.g., `fovc[0]` or `fovc[1:10]`),
+    2. Easy masking (e.g., `fovc[mask_arr]`),
+    3. Easy access to FOV designations (e.g., `fovc["fov001"]`)
+    4. Easy access by multiple designations (e.g., `fovc[["fov001", "fov002"]]`).
 
     Has useful methods/attributes:
+
       - `.fov_jds`: An array of JDs for the FOVs (must be in TDB).
       - `.mask_by_desig(desigs)`: Returns a mask for the FOVs based on the
         designations. Very fast because it uses `set` behind the curtains.

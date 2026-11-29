@@ -268,6 +268,7 @@ def compact_ephem_parq_cols(
     """Compacts ephemeris DataFrame columns for efficient parquet storage.
 
     This function applies two types of compression:
+
     1. Scales floating-point columns by a factor and stores as integer types.
     2. Converts coordinate pairs (lon/lat) to HEALPix indices.
 
@@ -585,6 +586,7 @@ def load_compact_parq_ephem(
     """Loads a compacted ephemeris parquet file and decompresses it.
 
     This reverses the transformation applied by `compact_ephem_parq_cols`:
+
     - Divides factored columns by their factors to recover original values.
     - Converts HEALPix indices back to lon/lat coordinates.
 
@@ -755,6 +757,7 @@ def filter_ephem(
     ----------
     filelist : str, Path, or list-like
         Files to filter. Can be:
+
         - Glob pattern string (e.g., 'data/*.parquet')
         - Single file path
         - List of file paths
@@ -791,6 +794,7 @@ def filter_ephem(
 
     **filter_kwargs
         Filter conditions as keyword arguments. Each kwarg becomes a filter:
+
         - Column name as key
         - Filter value as value (see formats below)
 

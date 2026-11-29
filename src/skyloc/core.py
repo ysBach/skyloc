@@ -545,6 +545,7 @@ class SpiceLocator(Locator):
         planets, satellites, and the major asteroids.
 
         Results are stored in:
+
         - `self.fov_check_simstates`: List of SimultaneousStates
         - `self.fov_check_fov2objs`: Dict mapping FOV desig -> list of visible objects
         - `self.fov_check_objids`: List of unique visible object names
@@ -810,6 +811,7 @@ class StarLocator(Locator):
         and checked against each FOV.
 
         Results are stored in:
+
         - `self.fov_check_fov2objs`: Dict mapping FOV desig -> list of source desigs
         - `self.sources_infov_mask`: Boolean mask of sources visible in any FOV
         """

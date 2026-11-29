@@ -70,6 +70,7 @@ def require_kete(func=None):
     """Decorator or function to ensure kete is available.
 
     Can be used as:
+
     1. Decorator: @require_kete
     2. Function call: require_kete() (auto-detects function name)
 

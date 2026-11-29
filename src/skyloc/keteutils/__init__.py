@@ -74,8 +74,10 @@ def map_spice_name_to_desig(name):
     -------
     str
         The mapped designation in SBDB-style:
+
         - Asteroids: number only (e.g., "4" for Vesta, "1" for Ceres)
         - Planets: lowercase name (e.g., "mercury", "jupiter")
+
         If no mapping is found, returns the input name unchanged.
     """
     name_str = str(name)

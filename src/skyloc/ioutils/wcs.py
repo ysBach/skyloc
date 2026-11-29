@@ -193,6 +193,7 @@ def _world2pix_kernel(
 ):
     """
     World -> Pixel with Split-Loop Newton-Raphson.
+
     1. Analytically inverse Sky -> Linear (u_target, v_target).
     2. Iteratively solve u + SIP(u) = u_target.
     """

@@ -51,17 +51,17 @@ class SBDBQuery:
 
         Some convenient options from ``SBDB_FIELDS`` are available:
 
-            * `"*"`: Literally all fields
-            * `"all"`: `"*"` without the `ignore` columns.
-            *  `"ignore"`: Columns that are extremely unlikely to be used in practice.
-            *  `"simple"`: Columns that are most likely to be used in practice.
-            *  `"lite"`: num(columns) between "all" and "simple"...
-            *  `″simple_ast"`: `"simple"` without the comet-related columns.
-            *  `″simple_com"`: `"simple"` without the asteroid-related columns.
-            *  `"lite_ast"`: `"lite"` without the comet-related columns.
-            *  `"lite_com"`: `"lite"` without the asteroid-related columns.
-            *  `"all_ast"`: `"all"` without the comet-related columns.
-            *  `"all_com"`: `"all"` without the asteroid-related columns.
+        * `"*"`: Literally all fields
+        * `"all"`: `"*"` without the `ignore` columns.
+        *  `"ignore"`: Columns that are extremely unlikely to be used in practice.
+        *  `"simple"`: Columns that are most likely to be used in practice.
+        *  `"lite"`: num(columns) between "all" and "simple"...
+        *  `"simple_ast"`: `"simple"` without the comet-related columns.
+        *  `"simple_com"`: `"simple"` without the asteroid-related columns.
+        *  `"lite_ast"`: `"lite"` without the comet-related columns.
+        *  `"lite_com"`: `"lite"` without the asteroid-related columns.
+        *  `"all_ast"`: `"all"` without the comet-related columns.
+        *  `"all_com"`: `"all"` without the asteroid-related columns.
 
         Default is ``"pdes"``.
 

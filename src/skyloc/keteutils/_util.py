@@ -43,6 +43,7 @@ def get_kete_loaded_objects():
     Install with: ``pip install skyloc[kete]``
 
     Returns a dict with keys:
+
     - 'spks': list of SPK IDs as strings
     - 'spks_name': list of SPK names
     - 'name2id': dict mapping names to SPK IDs
