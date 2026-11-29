@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4] - 2026-11-29
 
 ### Breaking
 
@@ -51,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `pqfilt>=0.4.0` is required.
+- Python >= 3.10 is required.
 - The `kete_ipac` extra requires kete_ipac >= 1.1.3. Older kete_ipac (v1.x)
   is rejected at import.
 - `locator_twice` and `SSOLocator.propagate_n_body` default to `jd0=None`
@@ -120,14 +121,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `horizons_vector(try_spice=True)`: a bare `location="399"` (an observatory
   site in Horizons) returned the geocenter. Only `None`, `"@..."`, and
   `"500@..."` use the local kernels now.
-- `horizons_vector(spin=...)` with light-time correction: the spin and the
-  Sun vector now use the target epoch, not the reception epoch.
 - `fetch_orb(update_output=...)`: a changed object that fails the reliability
   filter no longer keeps its old row. The file is replaced only after a
   complete write. SBDB queries are no longer cached in memory.
-- `get_solspect(wl_knots)`: the metadata `bin_width_nm` and
-  `sampling_interval_nm` describe the source, so they are renamed
-  `source_bin_width_nm` and `source_sampling_interval_nm`.
 - `fetch_orb` without `A1`, `A2`, `A3`, or `DT` fields raised `KeyError`.
   Absent columns now count as zero in `m_ng`.
 - Compact ephemerides round angles to the nearest stored step, so `alpha`,
