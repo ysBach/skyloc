@@ -15,7 +15,7 @@ authors = [
 description = "Convenience tools related to Solar System Objects (SSO) locator (e.g., apparent position and movements) for general purposes."
 readme = "README.md"
 license = { file = "LICENSE" }
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 classifiers = [
     "Intended Audience :: Science/Research",
     "Operating System :: OS Independent",
