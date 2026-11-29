@@ -265,3 +265,54 @@ def test_locator_twice_second_stage_reuses_first_stage_states(
     calls.clear()
     locator_twice(include_asteroids=(False, True), **kwargs)
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("keep_comets", [True, False])
+def test_locator_twice_vmag_max_keeps_objects_bright_in_any_fov(
+    keep_comets: bool,
+) -> None:
+    """`vmag_max` keeps an object if it is bright enough in at least one FOV."""
+    start_jd = 2460000.0
+    nan = np.nan
+    orb = pd.DataFrame(
+        {
+            "desig": ["bright", "edge", "faint", "no_mag", "comet"],
+            "ecc": [0.1, 0.1, 0.1, 0.1, 0.1],
+            "incl": [1.0, 2.0, 3.0, 4.0, 5.0],
+            "peri_dist": [2.0, 1.2, 2.3, 2.5, 2.1],
+            "peri_arg": [0.0, 30.0, 60.0, 90.0, 120.0],
+            "lon_node": [0.0, 40.0, 80.0, 120.0, 160.0],
+            "peri_time": [start_jd] * 5,
+            "epoch": [start_jd] * 5,
+            "H": [5.0, 18.0, 30.0, nan, nan],
+            "G": [0.15, 0.15, 0.15, nan, nan],
+            "M1": [nan, nan, nan, nan, 30.0],
+            "K1": [nan, nan, nan, nan, 10.0],
+        }
+    )
+    fovs = [
+        make_omni_fov("obs_a", start_jd + 1.0)[1],
+        make_omni_fov("obs_b", start_jd + 150.0)[1],
+    ]
+    kwargs = {
+        "fovs": fovs,
+        "orb": orb,
+        "jd0": (start_jd, start_jd),
+        "non_gravs": (False, False),
+        "include_asteroids": (False, False),
+        "use_spice_for_loaded": (False, False),
+    }
+    _, sl_all = locator_twice(**kwargs)
+    vmag = sl_all.eph.pivot(index="desig", columns="obsid", values="vmag")
+    edge = vmag.loc["edge"].astype(float)
+    assert abs(edge["obs_a"] - edge["obs_b"]) > 0.1
+    vmag_max = float(edge.mean())  # "edge" is brighter than this in one FOV only
+    assert vmag.loc["bright"].max() < vmag_max < vmag.loc["faint"].min()
+    assert vmag.loc["comet"].min() > vmag_max
+
+    sl1, sl2 = locator_twice(vmag_max=vmag_max, keep_comets=keep_comets, **kwargs)
+    expected = {"bright", "edge", "no_mag"} | ({"comet"} if keep_comets else set())
+    assert set(sl1.fov_check_objids) == expected
+    assert set(sl1.orb["desig"][sl1.orb_infov_mask]) == expected
+    assert set(sl2.eph["desig"]) == expected
+    assert (sl2.eph["desig"] == "edge").sum() == 2

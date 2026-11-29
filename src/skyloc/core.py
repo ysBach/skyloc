@@ -105,6 +105,8 @@ def locator_twice(
     *,
     jd0_tol: float = 1e-5,
     lunar_elong: bool = True,
+    vmag_max: float | None = None,
+    keep_comets: bool = True,
 ):
     """Find the objects in FOVs in 2 stages, and compute their ephemerides.
 
@@ -195,6 +197,16 @@ def locator_twice(
     lunar_elong : bool, optional
         If `True`, add the ``"lunar_elong"`` column (Target-Observer-Moon
         angle in degrees) to the ephemerides. Default is `True`.
+
+    vmag_max : float or `None`, optional
+        If given, the 1st stage drops the objects whose V is larger than this
+        in every FOV where it found them (`SSOLocator.drop_faint`). V is from
+        the 1st-stage states, at the epoch and from the observer of each FOV.
+        Objects without any magnitude parameter are kept. `None` (default)
+        keeps all objects.
+
+    keep_comets : bool, optional
+        If `True`, `vmag_max` does not drop comets. Default is `True`.
 
     Returns
     -------
@@ -317,6 +329,8 @@ def locator_twice(
         include_asteroids=include_asteroids[0],
         use_spice_for_loaded=use_spice_for_loaded[0],
     )
+    if vmag_max is not None:
+        sl1.drop_faint(vmag_max, keep_comets=keep_comets)
 
     skip_second = (
         KETE_GE_3_3
@@ -1345,8 +1359,15 @@ class SSOLocator(Locator):
                 )
 
         # Merge N-body and SPICE results
-        all_simstas = list(simstas) + spice_simstas
+        self._set_fov_check_results(list(simstas) + spice_simstas, spice_simstas)
+        logger.info(
+            "FOV check: %d objects in %d FOVs",
+            len(self.fov_check_objids),
+            len(self.fov_check_fov2objs),
+        )
 
+    def _set_fov_check_results(self, all_simstas, spice_simstas):
+        """Set the ``fov_check_*`` attributes and the masks from FOV results."""
         # Convenience: Collect the designations of the FOVs and objects
         fov2objs = {}
         # key = FOV's designations (str)
@@ -1378,7 +1399,102 @@ class SSOLocator(Locator):
             uniq_objids
         )
 
-        logger.info("FOV check: %d objects in %d FOVs", len(uniq_objids), len(fov2objs))
+    def drop_faint(self, vmag_max, keep_comets=True, gpar_default=0.15):
+        """Drop the objects that are fainter than `vmag_max` in every FOV.
+
+        Use this after `fov_state_check`. V of each object in each FOV is
+        computed at the epoch and from the observer of that FOV, with the same
+        rule as `calc_ephems`: the brightest of the IAU H, G magnitude and the
+        comet total and nucleus magnitudes. An object is kept if V <=
+        `vmag_max` in at least one FOV, and then it is kept in all its FOVs.
+        The ``fov_check_*`` attributes and the masks are updated.
+
+        Parameters
+        ----------
+        vmag_max : float
+            The faintest V magnitude to keep.
+
+        keep_comets : bool, optional
+            If `True`, keep all comets, because comet magnitudes can be wrong
+            by many magnitudes (e.g., outbursts). A comet is a row with
+            ``is_comet`` `True`, or with any of ``M1``, ``M2``, ``K1``, and
+            ``K2``. Default is `True`.
+
+        gpar_default : float, optional
+            G (the slope parameter in the IAU H, G model) of the objects
+            without G. Default is ``0.15``.
+
+        Notes
+        -----
+        An object without any magnitude parameter (no H and no comet terms) is
+        kept, because it is not known to be faint. `calc_ephems` gives it
+        ``vmag = 99``.
+        """
+        if not self.fov_check_simstates:
+            return
+        ephem_orb = self._ephem_orb()
+        orb_indexed = _ephem_orb_indexed(ephem_orb)
+
+        bright = set()
+        if keep_comets:
+            comet_cols = [c for c in ("M1", "M2", "K1", "K2") if c in ephem_orb]
+            is_comet = ephem_orb[comet_cols].notna().any(axis=1)
+            if "is_comet" in ephem_orb:
+                is_comet |= ephem_orb["is_comet"].eq(True)
+            bright.update(ephem_orb.loc[is_comet, "desig"])
+
+        for simsta in self.fov_check_simstates:
+            geoms = calc_geometries(
+                simsta,
+                do_radec=False,
+                do_hel_ecl=False,
+                do_obs_ecl=False,
+                do_galactic=False,
+                do_lunar_elong=False,
+            )
+            desigs = np.array([map_spice_name_to_desig(d) for d in geoms["desig"]])
+            vmag = _ephem_vmag(
+                orb_indexed,
+                desigs,
+                geoms["alpha"],
+                geoms["r_obs"],
+                geoms["r_hel"],
+                gpar_default,
+            )
+            bright.update(desigs[(vmag <= vmag_max) | np.isnan(vmag)])
+
+        spice_ids = {id(simsta) for simsta in self.fov_check_spice_simstates}
+        kept, kept_spice = [], []
+        for simsta in self.fov_check_simstates:
+            states = [
+                s for s in simsta.states if map_spice_name_to_desig(s.desig) in bright
+            ]
+            if not states:
+                continue
+            new = kete.SimultaneousStates(states, fov=simsta.fov)
+            kept.append(new)
+            if id(simsta) in spice_ids:
+                kept_spice.append(new)
+
+        n_before = len(self.fov_check_objids)
+        self._set_fov_check_results(kept, kept_spice)
+        logger.info(
+            "V <= %g: kept %d of %d objects in the FOVs",
+            vmag_max,
+            len(self.fov_check_objids),
+            n_before,
+        )
+
+    def _ephem_orb(self):
+        """Orbit table of the N-body objects and the SPICE major asteroids."""
+        spice_desigs = set(self._spice_asteroid_orb["desig"])
+        return pd.concat(
+            [
+                self.orb.loc[~self.orb["desig"].isin(spice_desigs)],
+                self._spice_asteroid_orb,
+            ],
+            ignore_index=True,
+        )
 
     def calc_ephems(
         self,
@@ -1416,14 +1532,7 @@ class SSOLocator(Locator):
             angle in degrees). Default is `True`.
         """
         if self.fov_check_simstates:
-            spice_desigs = set(self._spice_asteroid_orb["desig"])
-            ephem_orb = pd.concat(
-                [
-                    self.orb.loc[~self.orb["desig"].isin(spice_desigs)],
-                    self._spice_asteroid_orb,
-                ],
-                ignore_index=True,
-            )
+            ephem_orb = self._ephem_orb()
             spin_models = self.spins
             if spins is not None:
                 spin_models = _normalize_spin_models(
@@ -1524,15 +1633,39 @@ def _calc_ephem(
     # Ensure designations match orb (e.g., "vesta" -> "4")
     geoms["desig"] = [map_spice_name_to_desig(d) for d in geoms["desig"]]
 
-    orb_indexed = _ephem_orb_indexed(orb)
-    geoms_desig = np.asarray(geoms["desig"])
+    vmag = _ephem_vmag(
+        _ephem_orb_indexed(orb),
+        np.asarray(geoms["desig"]),
+        geoms["alpha"],
+        geoms["r_obs"],
+        geoms["r_hel"],
+        gpar_default,
+    )
+    # Fill remaining NaN vmag with a large value (99.0 = invisible)
+    vmag[np.isnan(vmag)] = 99.0
+    geoms["vmag"] = vmag
 
+    geoms = pd.DataFrame.from_dict(geoms)
+
+    if sort_by is not None:
+        geoms = geoms.sort_values(sort_by).reset_index(drop=True)
+
+    return geoms, orb
+
+
+def _ephem_vmag(orb_indexed, desigs, alpha, r_obs, r_hel, gpar_default):
+    """V of each object: the brightest of the IAU H, G and comet magnitudes.
+
+    `orb_indexed` is from `_ephem_orb_indexed`. `alpha` (deg), `r_obs` and
+    `r_hel` (au) are aligned with `desigs`. V is NaN if no magnitude can be
+    computed.
+    """
     # Check for matches. get_indexer() does one vectorized lookup against the
     # prebuilt designation index instead of rebuilding a set per FOV.
-    orb_locs = orb_indexed.index.get_indexer(geoms_desig)
+    orb_locs = orb_indexed.index.get_indexer(desigs)
     has_orb_mask = orb_locs >= 0
 
-    unmatched = geoms_desig[~has_orb_mask].tolist()
+    unmatched = desigs[~has_orb_mask].tolist()
     if unmatched:
         logger.debug(
             "Objects without orbit data (SPICE-only, will have NaN vmag): %s...",
@@ -1540,8 +1673,7 @@ def _calc_ephem(
         )
 
     # Initialize vmag array with NaN for all objects
-    n_objects = len(geoms["desig"])
-    vmag = np.full(n_objects, np.nan)
+    vmag = np.full(len(desigs), np.nan)
 
     # Only calculate magnitudes for objects with orbit data
     if has_orb_mask.any():
@@ -1563,9 +1695,9 @@ def _calc_ephem(
         pc = _ephem_orb_values(orb_aligned, "PC")
 
         # Extract geometry for these objects
-        alpha_sub = np.array(geoms["alpha"])[orb_indices]
-        r_obs_sub = np.array(geoms["r_obs"])[orb_indices]
-        r_hel_sub = np.array(geoms["r_hel"])[orb_indices]
+        alpha_sub = np.asarray(alpha)[orb_indices]
+        r_obs_sub = np.asarray(r_obs)[orb_indices]
+        r_hel_sub = np.asarray(r_hel)[orb_indices]
 
         vmags = iau_hg_mag(
             h_vals, alpha_sub, gpar=g_vals, robs=r_obs_sub, rhel=r_hel_sub
@@ -1586,16 +1718,7 @@ def _calc_ephem(
         # Place calculated magnitudes into the full array
         vmag[orb_indices] = mag_sub
 
-    # Fill remaining NaN vmag with a large value (99.0 = invisible)
-    vmag[np.isnan(vmag)] = 99.0
-    geoms["vmag"] = vmag
-
-    geoms = pd.DataFrame.from_dict(geoms)
-
-    if sort_by is not None:
-        geoms = geoms.sort_values(sort_by).reset_index(drop=True)
-
-    return geoms, orb
+    return vmag
 
 
 def _ephem_orb_indexed(orb):

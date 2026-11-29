@@ -47,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   axis editor. `query-horizons` adds `--quantities`.
 - Documentation site at <https://ysbach.github.io/skyloc/> (Quarto), with
   the API reference and tutorials.
+- `locator_twice(vmag_max=..., keep_comets=True)` and
+  `SSOLocator.drop_faint`: after the 1st-stage FOV check, drop the objects
+  whose V is larger than `vmag_max` in every FOV where they are found.
+  Comets (by default) and objects without magnitude parameters are kept.
 
 ### Changed
 
